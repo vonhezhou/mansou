@@ -98,10 +98,17 @@ it("第三方通过真实 HTTP 和 Bearer 完成漫画及章节小说整本闭�
     })
   ).json();
   matchesContract("NovelTask", novel);
-  await vi.waitFor(async () => {
-    completed = await (await call(`/novels/downloads/${novel.id}`)).json();
-    expect(completed.status).toBe("completed");
-  });
+  // 目录和正文分别启动真实 Worker，默认 1 秒不足以覆盖启动、HTTP 和导出。
+  completed = await vi.waitUntil(
+    async () => {
+      const response = await call(`/novels/downloads/${novel.id}`);
+      expect(response.status).toBe(200);
+      const task = await response.json();
+      expect(["queued", "running", "completed"], JSON.stringify(task)).toContain(task.status);
+      return task.status === "completed" ? task : false;
+    },
+    { timeout: 2000 },
+  );
   matchesContract("NovelTask", completed);
   expect(completed.author).toBe("");
   for (const artifact of completed.artifacts) {
