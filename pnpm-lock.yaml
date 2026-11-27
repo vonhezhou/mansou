@@ -237,6 +237,9 @@ importers:
       domhandler:
         specifier: ^5.0.3
         version: 5.0.3
+      htmlparser2:
+        specifier: ^10.1.0
+        version: 10.1.0
       iconv-lite:
         specifier: ^0.6.3
         version: 0.6.3

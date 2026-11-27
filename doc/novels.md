@@ -76,7 +76,9 @@ Z-Library 使用独立的 TypeScript EAPI 适配器，由服务端直接请求�
 ## 阅读书源规则的支持范围与限制
 
 - 支持 HTML/CSS、常用 Jsoup 风格链式选择、索引、常用正则替换、GET/POST、静态 JSON/JSON5 请求选项及 GBK 等编码。
+- HTML 中的非空元素自闭合写法（如 `<a/>`、`<custom/>`）按旧版书源语义立即闭合，避免 `textNodes` 漏掉后续正文；CSS 与 HTML 的 XPath 查询使用同一处理后的结构。脚本、样式、注释和属性内的相似文字不作标签改写，普通 HTML 的表格及错误结构修复保持原解析器行为。
 - 搜索使用 ruleSearch；目录使用 ruleBookInfo.init/tocUrl、ruleToc；正文使用 ruleContent，支持目录及正文分页、URL 去重和明确的逆序目录标记。
+- `ruleContent` 可以带可选的 `contentBatch`（字符串）和 `maxBatchSize`（非负安全整数）。当前不执行批量脚本，仍要求普通 `content` 及目录、分页等规则通过校验，并按普通单章流程下载；只提供批量接口的书源继续拒绝。未知字段、非法批量字段类型和不支持的普通规则仍明确拒绝，原始书源定义保留。
 - 支持 JSONPath、XPath 1.0 和隔离 JS，搜索、目录与正文使用同一规则分析器。JSON 响应中的字段规则可使用 `$.name` / `@json:$.name`；XPath 使用 `//a/@href` / `@xpath:...`，节点保留相对查询上下文。JSONPath 的过滤表达式也在隔离 JS 中执行，不使用 Node 的原生 eval。
 - 支持 `@js:`、`<js>...</js>`、规则后的 `@js:` 管线、模板表达式、`@put:` / `@get:` 变量，以及内联 `jsLib`、HTTP/HTTPS 库地址和库地址映射。脚本库每次操作独立加载，不跨书源共享可变上下文；最多 8 个库，下载沿用代理、超时及响应大小限制。
 - 普通 HTTP 登录、登录检查与 Cookie 会话可以在服务端执行；浏览器、验证码交互、Android/JVM 类加载仍不支持。Java 风格宿主按下面列出的接口实现，不代表完整 JVM 或所有 Legado API；未知宿主调用明确失败，不静默返回空值。

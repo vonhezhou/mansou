@@ -1,6 +1,51 @@
 import { expect, it } from "vitest";
 import { HtmlRules, validateRule } from "../src/rules.js";
 
+it("自闭合链接不能吞掉后续正文的直接文本节点", () => {
+  const parser = new HtmlRules(
+    '<div>广告<a href="https://example.test">站点<a/>宣传<br>正文第一段<br>正文第二段</div>',
+  );
+  expect(parser.string("textNodes", parser.$("div")[0]!)).toBe(
+    "广告\n宣传\n正文第一段\n正文第二段",
+  );
+});
+
+it("自闭合自定义标签不包含后续文字，普通嵌套仍排除子元素文本", () => {
+  const parser = new HtmlRules("<div>甲<custom/>乙<span>子元素</span>丙</div>");
+  expect(parser.string("textNodes", parser.$("div")[0]!)).toBe("甲\n乙\n丙");
+  expect(parser.$("custom").text()).toBe("");
+});
+
+it("自闭合兼容不能改写脚本、注释、属性或未加引号的 URL", () => {
+  const parser = new HtmlRules(
+    `<div title="<custom/>">甲<!-- <custom/> --><script>const value = '<a/>';</script><style>.x{content:'<b/>'}</style><a href=/path/>链接</a><br/>乙<custom/>丙</div>`,
+  );
+  expect(parser.$("div").attr("title")).toBe("<custom/>");
+  expect(parser.$("script").text()).toBe("const value = '<a/>';");
+  expect(parser.$("style").text()).toBe(".x{content:'<b/>'}");
+  expect(parser.$("a").text()).toBe("链接");
+  expect(parser.$("a").attr("href")).toBe("/path/");
+  expect(parser.$.html()).toContain("<!-- <custom/> -->");
+  expect(parser.string("textNodes", parser.$("div")[0]!)).toBe("甲\n乙\n丙");
+});
+
+it("自闭合原始文本标签不吞后文，普通原始文本中的标签保持字面值", () => {
+  const parser = new HtmlRules(
+    "<div><script/><textarea/><style/>甲<textarea><custom/></textarea><custom/>乙</div>",
+  );
+  expect(parser.string("textNodes", parser.$("div")[0]!)).toBe("甲\n乙");
+  expect(parser.$("textarea").last().text()).toBe("<custom/>");
+});
+
+it("自闭合兼容保留表格修复、实体和嵌套 SVG 的结构", () => {
+  const parser = new HtmlRules(
+    "<table><tr><td><custom/>甲&amp;乙</td></tr></table><svg><svg/><text>图</text></svg>",
+  );
+  expect(parser.$("body > table > tbody > tr > td").text()).toBe("甲&乙");
+  expect(parser.$("svg > text").text()).toBe("图");
+  expect(parser.$("svg > svg").children()).toHaveLength(0);
+});
+
 it("children 仅选择直接子元素，索引按各父节点计算", () => {
   const parser = new HtmlRules(
     '<div class="row"><a>A</a><section><a>B</a></section></div><div class="row"><a>C</a><section><a>D</a></section></div>',

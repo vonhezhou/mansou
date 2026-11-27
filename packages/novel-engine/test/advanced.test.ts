@@ -15,6 +15,13 @@ const source: BookSource = {
   ruleToc: { chapterList: "$.chapters[*]", chapterName: "$.title", chapterUrl: "$.url" },
   ruleContent: { content: "$.body" },
 };
+
+it("XPath 与 CSS 共享自闭合标签兼容后的 HTML 结构", () => {
+  const parser = new SourceRules("<div>甲<custom/>乙<span>子元素</span>丙</div>");
+  expect(parser.string("div@textNodes")).toBe("甲\n乙\n丙");
+  expect(parser.string("@xpath://div/text()")).toBe("甲\n乙\n丙");
+  expect(parser.string("@xpath:string(//custom)")).toBe("");
+});
 const fetcher: typeof fetch = async (input) => {
   const path = new URL(String(input)).pathname;
   const content =

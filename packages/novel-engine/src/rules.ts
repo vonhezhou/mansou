@@ -1,5 +1,6 @@
 import { load, type Cheerio, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
+import { Parser } from "htmlparser2";
 import { SourceError } from "./types.js";
 
 function unsupported(rule: string): never {
@@ -240,10 +241,41 @@ function paths(rule: string): string[] {
   return splitRule(rule.replace(/^\s*@css:/i, ""), "@").filter(Boolean);
 }
 
+function closeSourceTags(html: string): string {
+  if (!html.includes("/>")) return html;
+  const parts: string[] = [];
+  let offset = 0;
+  let unquotedSlash = false;
+  const voidTags = new Set(
+    "area base br col embed hr img input link meta param source track wbr".split(" "),
+  );
+  // 只改写词法解析确认的标签；保留 parse5 的文档、表格和错误 HTML 修复行为。
+  const parser = new Parser(
+    {
+      onopentagname() {
+        unquotedSlash = false;
+      },
+      onattribute(_name, value, quote) {
+        unquotedSlash = quote === null && value.endsWith("/");
+      },
+      onopentag(name, _attributes, implied) {
+        const end = parser.endIndex;
+        if (implied || unquotedSlash || voidTags.has(name) || html.slice(end - 1, end + 1) !== "/>")
+          return;
+        parts.push(html.slice(offset, end - 1), `></${name}>`);
+        offset = end + 1;
+      },
+    },
+    { recognizeSelfClosing: true, decodeEntities: false },
+  );
+  parser.end(html);
+  return parts.length ? parts.join("") + html.slice(offset) : html;
+}
+
 export class HtmlRules {
   readonly $: CheerioAPI;
   constructor(html: string) {
-    this.$ = load(html);
+    this.$ = load(closeSourceTags(html));
   }
 
   elements(rule: string, root: Selection = this.$.root()): Selection {

@@ -51,6 +51,64 @@ function toc(...entries: Array<[string, string]>) {
 }
 const detail = '<div class="detail"><a href="/toc">目录</a></div>';
 
+it("带批量扩展的书源仍按普通规则读取目录和正文，不执行批量脚本", async () => {
+  const extended = {
+    ...source,
+    ruleContent: {
+      content: ".body@textNodes",
+      contentBatch: '@js:throw new Error("不应执行批量脚本")',
+      maxBatchSize: 4,
+    },
+  };
+  const env = fixture({
+    "/book": detail,
+    "/toc": toc(["/1", "第一章"]),
+    "/1": body("<custom/>正文第一段<br/>正文第二段"),
+  });
+  const result = await loadCatalog(extended, catalog.bookUrl, env);
+  await expect(loadChapter(extended, result.chapters[0]!, result, env)).resolves.toBe(
+    "正文第一段\n正文第二段",
+  );
+  expect(env.calls).toEqual(["/book", "/toc", "/1"]);
+});
+
+it("只有批量规则的书源继续拒绝下载", () => {
+  expect(() =>
+    assertDownloadSupported({
+      ...source,
+      ruleContent: { contentBatch: "@js:batch()", maxBatchSize: 4 },
+    }),
+  ).toThrow("缺少正文规则");
+});
+
+it.each([0, 4, null, undefined])("普通正文规则允许可选批量大小：%s", (maxBatchSize) => {
+  expect(() =>
+    assertDownloadSupported({
+      ...source,
+      ruleContent: { content: ".body@text", contentBatch: "", maxBatchSize },
+    }),
+  ).not.toThrow();
+});
+
+it.each([-1, 1.5, "4", {}, true])("非法批量大小不能绕过规则校验：%s", (maxBatchSize) => {
+  expect(() =>
+    assertDownloadSupported({
+      ...source,
+      ruleContent: { content: ".body@text", maxBatchSize },
+    }),
+  ).toThrow("maxBatchSize");
+});
+
+it("批量扩展不能掩盖非法普通规则或未知字段", () => {
+  for (const extra of [{ content: "a&&b||c@text" }, { unknown: "x" }, { contentBatch: {} }])
+    expect(() =>
+      assertDownloadSupported({
+        ...source,
+        ruleContent: { content: ".body@text", maxBatchSize: 4, ...extra },
+      }),
+    ).toThrow();
+});
+
 it("正文多链接分页按规则顺序拼接，去重且不递归子页导航", async () => {
   const env = fixture({
     "/1": body("甲", "/1", "/1b#top", "/1b", "/1c", "/2", "/toc", "/book"),

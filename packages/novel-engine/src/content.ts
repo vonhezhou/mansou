@@ -34,8 +34,15 @@ function rules(source: BookSource, name: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const [key, field] of Object.entries(value)) {
     if (field === null || field === undefined || field === "") continue;
+    // 批量只是可选扩展；当前执行普通单章规则，不运行批量脚本。
+    if (name === "ruleContent" && key === "maxBatchSize") {
+      if (typeof field !== "number" || !Number.isSafeInteger(field) || field < 0)
+        throw new SourceError("UNSUPPORTED_RULE", "ruleContent.maxBatchSize 必须是非负整数");
+      continue;
+    }
     if (typeof field !== "string")
       throw new SourceError("UNSUPPORTED_RULE", `${name}.${key} 类型不支持`);
+    if (name === "ruleContent" && key === "contentBatch") continue;
     result[key] = field;
   }
   return result;
