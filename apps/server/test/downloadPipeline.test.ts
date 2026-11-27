@@ -107,7 +107,9 @@ it("starts images after the first chapter, prefetches only one chapter and final
     phase: "writing_metadata",
   });
   expect(
-    (await readFile(path.join(directory, "source", "Comic_comic", "A", "0001.jpg"))).toString(),
+    (
+      await readFile(path.join(repository.plan(task.id)!.episodes[0].directory, "0001.jpg"))
+    ).toString(),
   ).toBe("a-1");
 });
 
@@ -195,4 +197,39 @@ it("isolates output directories for subscriptions and original keys that would c
     const bytes = await readFile(path.join(output.get(sourceKey)!, "0001.jpg"));
     expect(bytes.toString()).toBe("a-1");
   }
+});
+
+it("固定同名章节的独立目录及图片清单，恢复不重新解析上游目录", async () => {
+  const details = vi.fn(async () => ({
+    title: "Ordered",
+    chapters: { first: "同名", second: "同名", last: "第10话" },
+  }));
+  const provider = {
+    comicDetails: details,
+    comicPages: async (_id: string, episode: string) => ({ images: [`${episode}-page`] }),
+  };
+  const orderedRunner = new DownloadRunner(
+    { get: () => provider } as unknown as SourceRegistry,
+    {
+      loadBytes: async ({ imageKey }) => ({
+        data: Buffer.from(imageKey),
+        contentType: "image/jpeg",
+        cached: false,
+      }),
+    },
+    repository,
+    { outputDir: directory, concurrency: 1, retries: 1 },
+  );
+  await orderedRunner.run(task, new AbortController().signal, () => {});
+  const plan = repository.plan(task.id)!;
+  expect(plan.episodes.map((episode) => episode.id)).toEqual(["first", "second", "last"]);
+  expect(new Set(plan.episodes.map((episode) => episode.directory)).size).toBe(3);
+  for (const episode of plan.episodes) {
+    expect((await readFile(path.join(episode.directory, "0001.jpg"))).toString()).toBe(
+      `${episode.id}-page`,
+    );
+  }
+  details.mockRejectedValue(new Error("upstream changed"));
+  await orderedRunner.run(task, new AbortController().signal, () => {});
+  expect(details).toHaveBeenCalledOnce();
 });

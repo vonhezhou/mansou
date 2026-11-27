@@ -60,6 +60,8 @@ export const novelApi = {
       "POST",
       signal,
     ),
+  task: (id: string, signal?: AbortSignal) =>
+    api<NovelTask>(`/novels/downloads/${encodeURIComponent(id)}`, { signal }),
   tasks: (signal?: AbortSignal) => api<NovelTask[]>("/novels/downloads", { signal }),
   download: (
     origin: NovelOrigin,

@@ -14,7 +14,12 @@ function render(episodeId = "one") {
       <dialog open onCancel={closeDetails}>
         <ChapterPreview
           detailSourceKey="source"
-          details={{ id: "comic", title: "漫画", chapters: { one: "第一章", two: "第二章" } }}
+          details={{
+            sourceKey: "source",
+            comicId: "comic",
+            title: "漫画",
+            chapters: { one: "第一章", two: "第二章" },
+          }}
           episodeId={episodeId}
           previewImages={images}
         />

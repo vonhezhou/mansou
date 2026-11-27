@@ -1,5 +1,4 @@
 import type { FastifyInstance } from "fastify";
-import path from "node:path";
 import { z } from "zod";
 import { notFound } from "./errors.js";
 import type { RouteContext } from "./types.js";
@@ -132,11 +131,11 @@ export async function registerDownloadRoutes(
     return task;
   });
 
-  app.post("/downloads/:taskId/cbz", async (request) => {
+  app.post("/downloads/:taskId/cbz", async (request, reply) => {
     const params = z.object({ taskId: z.string() }).parse(request.params);
     const result = await context.downloads.exportCbz(params.taskId);
     if (!result) throw notFound("DOWNLOAD_NOT_FOUND", "Download task not found");
-    return result;
+    return reply.code(result.artifacts?.[0]?.status === "ready" ? 200 : 202).send(result);
   });
 
   app.get("/downloads/:taskId/cbz", async (request, reply) => {
@@ -147,7 +146,7 @@ export async function registerDownloadRoutes(
       .type("application/zip")
       .header(
         "content-disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(result.path))}`,
+        `attachment; filename*=UTF-8''${encodeURIComponent(result.name)}`,
       );
     return reply.send(result.stream);
   });

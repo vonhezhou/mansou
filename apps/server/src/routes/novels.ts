@@ -176,6 +176,7 @@ export async function registerNovelRoutes(
         );
       });
       api.get("/downloads", async () => context.novelDownloads.all());
+      api.get("/downloads/:id", async (request) => context.novelDownloads.find(id(request.params)));
       api.get("/downloads/:id/file", async (request, reply) => {
         const file = await context.novelDownloads.openFile(id(request.params));
         return reply

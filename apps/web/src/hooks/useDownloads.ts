@@ -1,5 +1,5 @@
 import { observeInterestDownloads } from "../lib/sourceInterest.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mansouApi } from "../api/mansou.js";
 import type { CacheStats, DownloadItem, DownloadItemsPage, DownloadTask } from "../types.js";
 import type { DownloadAction } from "../features/downloads/types.js";
@@ -23,6 +23,47 @@ export function useDownloads(runWith: RunWith) {
   const downloadsVersion = useRef(0);
   const activeTasks = useRef(new Set<string>());
   const cacheBusy = useRef(false);
+  const exports = useRef(new Map<string, AbortController>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const controller of exports.current.values()) controller.abort();
+    };
+  }, []);
+
+  async function prepareCbz(taskId: string) {
+    const controller = new AbortController();
+    exports.current.set(taskId, controller);
+    const signal = controller.signal;
+    try {
+      let task = await mansouApi.exportDownloadCbz(taskId, signal);
+      for (;;) {
+        signal.throwIfAborted();
+        const artifact = task.artifacts?.find((file) => file.format === "cbz");
+        if (artifact?.status === "ready") return;
+        if (artifact?.status === "failed")
+          throw new Error(artifact.error ?? "CBZ 准备失败，请重试");
+        if (!artifact || task.status !== "completed")
+          throw new Error("CBZ 任务状态已变化，请刷新后重试");
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          };
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          }, 1000);
+          signal.addEventListener("abort", abort, { once: true });
+        });
+        task = await mansouApi.getDownload(taskId, signal);
+      }
+    } finally {
+      exports.current.delete(taskId);
+    }
+  }
 
   function setDownloads(tasks: DownloadTask[]) {
     downloadsVersion.current++;
@@ -171,7 +212,8 @@ export function useDownloads(runWith: RunWith) {
       if (action === "cancel") await mansouApi.cancelDownload(task.id);
       if (action === "rerun") await mansouApi.rerunDownload(task.id);
       if (action === "download-local") {
-        if (!task.fileFormat) await mansouApi.exportDownloadCbz(task.id);
+        if (!task.fileFormat) await prepareCbz(task.id);
+        if (!mounted.current) return;
         const link = document.createElement("a");
         link.href = task.fileFormat
           ? mansouApi.downloadFileUrl(task.id)

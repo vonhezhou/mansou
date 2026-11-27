@@ -381,7 +381,7 @@ export function useSearch(options: UseSearchOptions) {
         try {
           const data = await mansouApi.episodePages(
             options.detailSourceKey,
-            details.comicId ?? details.id,
+            details.comicId,
             nextEpisodeId,
             controller.signal,
           );
@@ -390,7 +390,7 @@ export function useSearch(options: UseSearchOptions) {
             "comic",
             options.detailSourceKey,
             "catalog",
-            `${interestSession.current}:${details.comicId ?? details.id}`,
+            `${interestSession.current}:${details.comicId}`,
           );
           setEpisodeId(nextEpisodeId);
           setPreviewImages(data.images ?? []);
@@ -435,7 +435,7 @@ export function useSearch(options: UseSearchOptions) {
           try {
             const pages = await mansouApi.episodePages(
               options.detailSourceKey,
-              details.comicId ?? details.id,
+              details.comicId,
               chapterId,
               controller.signal,
             );
@@ -467,7 +467,7 @@ export function useSearch(options: UseSearchOptions) {
         if (requestId === detailRequest.current) setCreatingDownload(loading);
       },
       async () => {
-        const comicId = details.comicId ?? details.id;
+        const comicId = details.comicId;
         const firstEpisode = Object.keys(details.chapters ?? {})[0] ?? "_default";
         const episodeIds = mode === "selected" ? selectedEpisodeIds : [firstEpisode];
         const requests =

@@ -17,7 +17,7 @@ export function ChapterPreview(props: ChapterPreviewProps) {
     <PreviewContent
       key={JSON.stringify([
         props.detailSourceKey,
-        props.details?.comicId ?? props.details?.id,
+        props.details?.comicId,
         props.episodeId,
         props.previewImages,
       ])}
@@ -31,12 +31,7 @@ function PreviewContent(props: ChapterPreviewProps) {
   const images = props.previewImages
     .slice(0, 8)
     .map((image) =>
-      imageUrl(
-        props.detailSourceKey,
-        image,
-        props.details?.comicId ?? props.details?.id,
-        props.episodeId ?? undefined,
-      ),
+      imageUrl(props.detailSourceKey, image, props.details?.comicId, props.episodeId ?? undefined),
     );
   return (
     <section className="panel chapter-preview">

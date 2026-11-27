@@ -151,7 +151,7 @@ describe("download lifecycle", () => {
     const events: unknown[] = [];
     const mismatches: unknown[] = [];
     const unsubscribe = built.context.downloads.subscribe((tasks) => {
-      if (JSON.stringify(tasks) !== JSON.stringify(built.context.storage.listDownloads()))
+      if (JSON.stringify(tasks) !== JSON.stringify(built.context.downloads.all()))
         mismatches.push(tasks);
       events.push(tasks);
     });

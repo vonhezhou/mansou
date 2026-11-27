@@ -93,12 +93,14 @@ it("reuses details and chapter indices within a retry batch while preserving fil
     ["b2", "Second", "0002.jpg"],
   ]) {
     const item = repository.item(task.id, imageKey)!;
-    expect(item.file_path).toBe(path.join(directory, "source", "Comic_comic", chapter, file));
+    expect(item.file_path).toBe(
+      path.join(repository.plan(task.id)!.episodes[chapter === "First" ? 0 : 1].directory, file),
+    );
     expect((await readFile(item.file_path!)).toString()).toBe(imageKey);
   }
   repository.saveItem({ taskId: task.id, imageKey: "b2", status: "failed" });
   await service.retryFailedImages(task.id);
-  expect(details).toHaveBeenCalledTimes(2);
+  expect(details).toHaveBeenCalledOnce();
   expect(pages).toHaveBeenCalledTimes(4);
 });
 
@@ -162,7 +164,7 @@ it("keeps the first position for duplicate keys within and across parsed chapter
   await retry("b1");
   await retry("shared");
   expect(repository.item(task.id, "shared")?.file_path).toBe(
-    path.join(directory, "source", "Comic_comic", "First", "0001.jpg"),
+    path.join(repository.plan(task.id)!.episodes[0].directory, "0001.jpg"),
   );
   expect(loadBytes.mock.lastCall![0]).toMatchObject({ imageKey: "shared", episodeId: "a" });
   expect((await readFile(repository.item(task.id, "shared")!.file_path!)).toString()).toBe(

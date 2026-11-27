@@ -32,13 +32,9 @@ export type AggregatedSearchItem = {
   result?: SearchResult;
   error?: string;
 };
-export type Details = Comic & {
-  file?: import("@mansou/contracts").components["schemas"]["SourceFile"];
-  comicId?: string;
-  chapters?: Record<string, string>;
-  thumbnails?: string[];
-};
+export type Details = import("@mansou/contracts").components["schemas"]["ComicDetails"];
 export type DownloadTask = {
+  artifacts?: import("@mansou/contracts").components["schemas"]["DownloadArtifact"][];
   fileFormat?: string;
   destination?: "public" | "personal" | "custom";
   id: string;

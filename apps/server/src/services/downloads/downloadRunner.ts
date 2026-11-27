@@ -1,7 +1,8 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SourceRegistry } from "@mansou/core";
-import type { DownloadTask } from "@mansou/storage";
+import type { DownloadTask, DownloadPlan } from "@mansou/storage";
 import type { ImageProxyService } from "../imageProxy.js";
 import { DownloadRepository } from "./downloadRepository.js";
 import { writeImage } from "./downloadFiles.js";
@@ -27,8 +28,10 @@ export class DownloadRunner {
     return this.options.outputDir;
   }
 
-  private async plan(task: DownloadTask, signal: AbortSignal) {
+  private async plan(task: DownloadTask, signal: AbortSignal): Promise<DownloadPlan> {
     signal.throwIfAborted();
+    const saved = this.repository.plan(task.id);
+    if (saved) return saved;
     const details = await this.sources.get(task.sourceKey).comicDetails(task.comicId);
     signal.throwIfAborted();
     const title = details.title || task.comicId;
@@ -47,9 +50,19 @@ export class DownloadRunner {
     );
     const episodes = episodeIds.map((id) => ({
       id,
-      directory: path.join(comicDir, safeFilename(chapters[id] ?? id)),
+      directory: path.join(
+        comicDir,
+        `${safeFilename(chapters[id] ?? id)}_${createHash("sha256").update(id).digest("hex").slice(0, 16)}`,
+      ),
     }));
-    return { title, all, episodes, outputDir: all ? comicDir : episodes[0].directory };
+    const plan = {
+      title,
+      all: Boolean(all),
+      episodes,
+      outputDir: all ? comicDir : episodes[0].directory,
+    };
+    this.repository.savePlan(task.id, plan);
+    return plan;
   }
 
   async run(task: DownloadTask, signal: AbortSignal, progress: DownloadProgress) {
@@ -106,8 +119,12 @@ export class DownloadRunner {
     type Chapter = (typeof plan.episodes)[number] & { images: string[] };
     const prepare = async (episode: (typeof plan.episodes)[number]): Promise<Chapter> => {
       signal.throwIfAborted();
-      const pages = await this.sources.get(task.sourceKey).comicPages(task.comicId, episode.id);
+      const pages = episode.images
+        ? { images: episode.images }
+        : await this.sources.get(task.sourceKey).comicPages(task.comicId, episode.id);
       signal.throwIfAborted();
+      episode.images = pages.images;
+      this.repository.savePlan(task.id, plan);
       return { ...episode, images: pages.images };
     };
     // 预取失败先转为结果，消费该章节时再抛出，避免图片下载期间出现未处理拒绝。
@@ -194,15 +211,21 @@ export class DownloadRunner {
         plan = undefined;
         throw error;
       });
-      const { episodes } = await plan;
+      const savedPlan = await plan;
+      const { episodes } = savedPlan;
       signal.throwIfAborted();
+      const stored = this.repository.find(task.id);
+      if (stored && !stored.outputDir) {
+        // 详情阶段失败的任务也可单图重试；写图前公开实际目录，供并发归档检测。
+        this.repository.save({ ...stored, outputDir: savedPlan.outputDir, title: savedPlan.title });
+      }
       let position = positions.get(imageKey);
       while (!position && nextEpisode < episodes.length) {
         signal.throwIfAborted();
         const episode = episodes[nextEpisode];
-        const { images } = await this.sources
-          .get(task.sourceKey)
-          .comicPages(task.comicId, episode.id);
+        const { images } = episode.images
+          ? { images: episode.images }
+          : await this.sources.get(task.sourceKey).comicPages(task.comicId, episode.id);
         signal.throwIfAborted();
         images.forEach((key, index) => {
           // 跨章节和章节内的重复键均保留首次位置，维持原有文件命名语义。

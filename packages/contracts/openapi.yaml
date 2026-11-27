@@ -700,12 +700,14 @@ paths:
                 sourceKeys:
                   type: array
                   maxItems: 2000
-                  items: { type: string }
+                  items: { type: string, minLength: 1 }
                 includeIsolated: { type: boolean, default: false }
                 preferences:
                   type: object
                   additionalProperties: { type: number, minimum: 0, maximum: 10 }
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: 执行顺序与冷却跳过记录
           content:
@@ -728,6 +730,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -770,6 +774,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -795,6 +801,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -818,6 +826,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -846,6 +856,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -874,6 +886,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -928,6 +942,8 @@ paths:
       tags:
         - downloads
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -947,6 +963,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateDownloadRequest"
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -964,6 +982,8 @@ paths:
         - downloads
       parameters: []
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: Server-sent events stream
   /api/v1/downloads/{taskId}:
@@ -978,6 +998,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1001,6 +1023,8 @@ paths:
           schema:
             type: boolean
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1023,6 +1047,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1052,6 +1078,8 @@ paths:
           in: query
           schema: { type: boolean, default: false }
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: Paginated image records, ordered by record id.
           content:
@@ -1085,6 +1113,8 @@ paths:
               required:
                 - imageKey
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1117,6 +1147,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1132,6 +1164,8 @@ paths:
   /api/v1/downloads/{taskId}/cancel:
     post:
       operationId: cancelDownload
+      summary: 取消内容下载或排队、准备中的 CBZ
+      description: 内容下载取消后 status 为 cancelled。已完成内容的 CBZ 取消后任务仍为 completed，成品变为 failed；就绪成品不撤销。响应确认取消意图，调度槽位等待在途读取关闭才释放。
       tags:
         - downloads
       parameters:
@@ -1141,6 +1175,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1156,6 +1192,8 @@ paths:
   /api/v1/downloads/{taskId}/pause:
     post:
       operationId: pauseDownload
+      summary: 暂停排队或运行中的内容下载
+      description: 不暂停已完成内容的 CBZ 准备；停止打包使用 cancel。
       tags:
         - downloads
       parameters:
@@ -1165,6 +1203,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1180,6 +1220,8 @@ paths:
   /api/v1/downloads/{taskId}/resume:
     post:
       operationId: resumeDownload
+      summary: 继续暂停或失败的内容下载
+      description: 不重启失败的 CBZ 准备；重新准备使用 POST cbz。
       tags:
         - downloads
       parameters:
@@ -1189,6 +1231,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1213,6 +1257,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -1228,29 +1274,29 @@ paths:
   /api/v1/downloads/{taskId}/cbz:
     post:
       operationId: exportDownloadCbz
-      tags:
-        - downloads
+      tags: [downloads]
+      summary: 异步准备 CBZ，重复提交复用排队、准备中或有效成品
+      description: 内容下载必须已完成。通过单任务查询或 SSE 等待 artifacts 中的 cbz 就绪。共享图片仍在下载或重试时会异步失败，应等写入完成后重新准备。失败后可再次 POST；请求与断开不控制后台任务生命周期。
       parameters:
-        - name: taskId
-          in: path
+        - in: path
+          name: taskId
           required: true
-          schema:
-            type: string
+          schema: { type: string }
       responses:
-        "200":
-          description: OK
+        default:
+          $ref: "#/components/responses/Error"
+        "202":
+          description: 已排队或正在准备
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  taskId:
-                    type: string
-                  path:
-                    type: string
-                required:
-                  - taskId
-                  - path
+              schema: { $ref: "#/components/schemas/DownloadTask" }
+        "200":
+          description: 有效成品已经就绪
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadTask" }
+        "400":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -1259,22 +1305,26 @@ paths:
           $ref: "#/components/responses/Error"
     get:
       operationId: downloadCbz
-      tags:
-        - downloads
+      tags: [downloads]
+      summary: 传输已就绪 CBZ，不启动打包
       parameters:
-        - name: taskId
-          in: path
+        - in: path
+          name: taskId
           required: true
-          schema:
-            type: string
+          schema: { type: string }
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: CBZ archive
+          headers:
+            Content-Disposition:
+              schema: { type: string }
           content:
             application/zip:
-              schema:
-                type: string
-                format: binary
+              schema: { type: string, format: binary }
+        "400":
+          $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -1292,15 +1342,17 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: 已完成的原始文件
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
         "404":
-          description: 任务不存在
+          $ref: "#/components/responses/Error"
         "409":
-          description: 文件尚未完成
+          $ref: "#/components/responses/Error"
   /api/v1/novels/downloads/{id}/file:
     get:
       operationId: downloadNovelFile
@@ -1312,15 +1364,17 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: 已完成的原始文件
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
         "404":
-          description: 任务不存在
+          $ref: "#/components/responses/Error"
         "409":
-          description: 文件尚未完成
+          $ref: "#/components/responses/Error"
   /api/v1/settings/downloads:
     get:
       operationId: getDownloadSettings
@@ -2083,6 +2137,8 @@ paths:
         - novels
       summary: searchNovels
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: NDJSON stream of start, source and complete events; blank lines are heartbeats
           content:
@@ -2090,13 +2146,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelSearchEvent"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       requestBody:
         required: true
         content:
@@ -2110,6 +2166,8 @@ paths:
         - novels
       summary: getNovelCatalog
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2117,13 +2175,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelCatalog"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       requestBody:
         required: true
         content:
@@ -2136,6 +2194,8 @@ paths:
       tags: [novels]
       summary: 预览指定小说章节正文
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2143,11 +2203,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelPreview"
         "400":
-          description: 输入无效或章节不在当前目录
+          $ref: "#/components/responses/Error"
         "404":
-          description: 书源不存在
+          $ref: "#/components/responses/Error"
         "422":
-          description: 规则不支持或上游抓取失败
+          $ref: "#/components/responses/Error"
       requestBody:
         required: true
         content:
@@ -2161,6 +2221,8 @@ paths:
         - novels
       summary: listNovelDownloads
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2170,19 +2232,21 @@ paths:
                 items:
                   $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
     post:
       operationId: createNovelDownload
       tags:
         - novels
       summary: createNovelDownload
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2190,13 +2254,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       requestBody:
         required: true
         content:
@@ -2210,6 +2274,8 @@ paths:
         - novels
       summary: pauseNovelDownload
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2217,13 +2283,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
@@ -2236,6 +2302,8 @@ paths:
         - novels
       summary: resumeNovelDownload
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2243,13 +2311,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
@@ -2262,6 +2330,8 @@ paths:
         - novels
       summary: cancelNovelDownload
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2269,25 +2339,48 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
           required: true
           schema: *a1
   /api/v1/novels/downloads/{id}:
+    get:
+      operationId: getNovelDownload
+      tags: [novels]
+      summary: 查询一个小说下载任务及其成品
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        default:
+          $ref: "#/components/responses/Error"
+        "200":
+          description: 当前任务快照
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NovelTask" }
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
     delete:
       operationId: deleteNovelDownload
       tags:
         - novels
       summary: deleteNovelDownload
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2295,13 +2388,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/NovelTask"
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
@@ -2314,6 +2407,8 @@ paths:
         - novels
       summary: exportNovelEpub
       responses:
+        default:
+          $ref: "#/components/responses/Error"
         "200":
           description: OK
           content:
@@ -2322,13 +2417,13 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
@@ -2349,18 +2444,19 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: Invalid input
+          $ref: "#/components/responses/Error"
         "404":
-          description: Not found
+          $ref: "#/components/responses/Error"
         "409":
-          description: Operation conflicts with task state
+          $ref: "#/components/responses/Error"
         "422":
-          description: Unsupported rule or upstream failure
+          $ref: "#/components/responses/Error"
       parameters:
         - in: path
           name: id
           required: true
           schema: *a1
+
 components:
   securitySchemes:
     sessionAuth:
@@ -2894,6 +2990,7 @@ components:
       required:
         - comics
     AggregatedSearchItem:
+      description: 每个源的首批结果、失败或冷却跳过记录。存在失败不等于整体请求失败；继续翻页使用单源搜索接口。
       type: object
       properties:
         skipped: { type: boolean }
@@ -2910,22 +3007,36 @@ components:
         - sourceKey
         - sourceName
     ComicDetails:
-      allOf:
-        - $ref: "#/components/schemas/Comic"
-        - type: object
-          additionalProperties: true
-          properties:
-            file: { $ref: "#/components/schemas/SourceFile" }
-            comicId:
-              type: string
-            chapters:
-              type: object
-              additionalProperties:
-                type: string
-            thumbnails:
-              type: array
-              items:
-                type: string
+      type: object
+      additionalProperties: true
+      required: [sourceKey, comicId, title]
+      properties:
+        sourceKey: { type: string }
+        comicId: { type: string }
+        title: { type: string }
+        cover: { type: string }
+        subtitle: { type: string }
+        description: { type: string }
+        tags:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+        file: { $ref: "#/components/schemas/SourceFile" }
+        chapters:
+          type: object
+          description: 章节 ID 到标题的映射；无章节的图片源由服务端处理默认章节。
+          additionalProperties: { type: string }
+        thumbnails:
+          type: array
+          items: { type: string }
+        recommend:
+          type: array
+          items: { $ref: "#/components/schemas/Comic" }
+        uploader: { type: string }
+        uploadTime: { type: string }
+        updateTime: { type: string }
+        url: { type: string }
     EpisodePages:
       type: object
       properties:
@@ -2976,6 +3087,8 @@ components:
           type: string
         all:
           type: boolean
+          default: false
+          description: 整本必须显式传 true；范围为本任务固定的源目录，不代表作品已经完结。
       required:
         - sourceKey
         - comicId
@@ -2992,10 +3105,31 @@ components:
         - time
         - phase
         - message
+    DownloadArtifact:
+      type: object
+      required: [format, status, name, url]
+      properties:
+        format: { type: string }
+        status:
+          type: string
+          enum: [pending, preparing, ready, failed]
+        name: { type: string }
+        url:
+          type: string
+          description: 同源 API 路径，获取文件仍需携带 Bearer 或管理员会话；仅 ready 时可下载。
+        size:
+          type: integer
+          minimum: 0
+          description: 成品字节数，尚未确定时省略。
+        error: { type: string }
     DownloadTask:
       type: object
+      description: 实例级共享任务。completed 表示内容下载完成；CBZ 是否已生成以 artifacts 为准。按资源与目的地复用任务，不提供调用方独立所有权或严格请求幂等。
       additionalProperties: true
       properties:
+        artifacts:
+          type: array
+          items: { $ref: "#/components/schemas/DownloadArtifact" }
         fileFormat: { type: string }
         destination:
           type: string
@@ -3025,8 +3159,10 @@ components:
             - cancelled
         phase:
           type: string
+          description: 展示用阶段，不作为机器状态枚举；自动化使用 status 和 artifacts。
         total:
           type: number
+          description: 图片型任务按页计数，原文件按字节；totalKnown 为 false 时不能计算最终百分比。
         totalKnown:
           type: boolean
           description: False while chapter discovery is incomplete. Total counts discovered pages; omit for legacy tasks with a known total.
@@ -3636,7 +3772,12 @@ components:
         - chapters
     NovelTask:
       type: object
+      description: 章节型任务 completed 时 EPUB/TXT 均已生成；文件型任务保留上游原格式。实例级共享任务，不支持调用方独立取消。
       properties:
+        artifacts:
+          type: array
+          items: { $ref: "#/components/schemas/DownloadArtifact" }
+        errorCode: { type: string }
         fileFormat: { type: string }
         destination:
           type: string
@@ -3661,8 +3802,12 @@ components:
             - failed
             - cancelled
         phase: *a1
-        completed: *a3
-        total: *a3
+        completed:
+          type: number
+          description: 已完成章节数；文件型任务为接收字节数。
+        total:
+          type: number
+          description: 章节数或文件字节数；读取目录期间及未知文件大小时为 0，不应计算百分比。
         all: *a2
         start: *a3
         limit: *a3
@@ -3732,7 +3877,7 @@ components:
           type: array
           description: 可选，显式指定时最多 100 个；省略或为空时聚合全部已启用且支持搜索和下载的书源，并发仍为 3。
           maxItems: 100
-          items: *a1
+          items: { type: string, maxLength: 200 }
       required:
         - keyword
     NovelCatalogRequest:
@@ -3742,6 +3887,8 @@ components:
         bookUrl:
           type: string
           format: uri
+          maxLength: 8192
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]?://"
       required:
         - sourceId
         - bookUrl
@@ -3753,10 +3900,12 @@ components:
           type: string
           format: uri
           maxLength: 8192
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]?://"
         chapterUrl:
           type: string
           format: uri
           maxLength: 8192
+          pattern: "^[Hh][Tt][Tt][Pp][Ss]?://"
       required: [sourceId, bookUrl, chapterUrl]
     NovelPreview:
       type: object
@@ -3775,13 +3924,19 @@ components:
           $ref: "#/components/schemas/DownloadDestination"
         sourceId: *a1
         book:
-          $ref: "#/components/schemas/NovelBook"
+          type: object
+          required: [name, bookUrl]
+          properties:
+            name: { type: string, minLength: 1, maxLength: 500 }
+            author: { type: string, maxLength: 500, default: "" }
+            bookUrl: { type: string, format: uri, maxLength: 8192, pattern: "^https?://" }
         all:
           type: boolean
           default: true
         start:
           type: integer
           minimum: 1
+          maximum: 50000
           default: 1
         limit:
           type: integer

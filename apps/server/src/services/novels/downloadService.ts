@@ -58,7 +58,12 @@ export class NovelDownloadService {
   init() {
     for (const task of this.all()) {
       if (task.status === "running")
-        this.patch(task.id, { status: "queued", phase: "等待恢复", error: undefined });
+        this.patch(task.id, {
+          status: "queued",
+          phase: "等待恢复",
+          error: undefined,
+          errorCode: undefined,
+        });
       // 成品缺失时沿用固定目录与章节缓存重建，不需要重新下载完整正文。
       if (
         task.status === "completed" &&
@@ -71,13 +76,39 @@ export class NovelDownloadService {
     this.scheduler.kick();
   }
   all(): Task[] {
-    return this.db.list<TaskRecord>("task").map((row) => ({
-      ...row.task,
+    return this.db.list<TaskRecord>("task").map((row) => this.describe(row.task));
+  }
+  find(id: string): Task {
+    return this.describe(this.record(id).task);
+  }
+  private describe(task: Task): Task {
+    const formats =
+      task.fileFormat === "pending" ? [] : task.fileFormat ? [task.fileFormat] : ["epub", "txt"];
+    return {
+      ...task,
       destination:
-        row.task.destination ??
-        this.options.classifyDirectory?.(row.task.downloadDir ?? this.options.outputDir) ??
+        task.destination ??
+        this.options.classifyDirectory?.(task.downloadDir ?? this.options.outputDir) ??
         "custom",
-    }));
+      artifacts: formats.map((format) => ({
+        format,
+        status:
+          task.status === "completed"
+            ? "ready"
+            : ["failed", "cancelled"].includes(task.status)
+              ? "failed"
+              : "pending",
+        error: ["failed", "cancelled"].includes(task.status)
+          ? (task.error ?? "任务已取消")
+          : undefined,
+        name: `${this.exportName(task)}.${format}`,
+        url: `/api/v1/novels/downloads/${encodeURIComponent(task.id)}/${task.fileFormat ? "file" : format}`,
+        size:
+          task.status === "completed"
+            ? task.artifacts?.find((file) => file.format === format)?.size
+            : undefined,
+      })),
+    };
   }
   private record(id: string): TaskRecord {
     const record = this.db.get<TaskRecord>("task", id);
@@ -88,7 +119,7 @@ export class NovelDownloadService {
     const row = this.record(id);
     row.task = { ...row.task, ...patch, updatedAt: new Date().toISOString() };
     this.db.save("task", id, row);
-    return row.task;
+    return this.describe(row.task);
   }
   create(input: Input): Task {
     if (this.scheduler.closing) throw new AppError("APP_CLOSING", "服务正在关闭");
@@ -139,29 +170,38 @@ export class NovelDownloadService {
     };
     this.db.save("task", task.id, { task, raw: source.raw });
     this.scheduler.kick();
-    return task;
+    return this.describe(task);
   }
   async action(id: string, action: "pause" | "resume" | "cancel") {
     if (this.scheduler.closing) throw new AppError("APP_CLOSING", "服务正在关闭");
     if (this.deleting.has(id)) throw new AppError("DOWNLOAD_BUSY", "正在删除任务");
     const task = this.record(id).task;
     if (action === "resume") {
-      if (!["paused", "failed"].includes(task.status)) return task;
+      if (!["paused", "failed"].includes(task.status)) return this.describe(task);
       await this.scheduler.wait(id);
       if (this.deleting.has(id)) throw new AppError("DOWNLOAD_BUSY", "正在删除任务");
       // 等待在途请求结束后重新读取，不能覆盖同时到达的取消操作。
-      if (!["paused", "failed"].includes(this.record(id).task.status)) return this.record(id).task;
-      const result = this.patch(id, { status: "queued", phase: "等待恢复", error: undefined });
+      if (!["paused", "failed"].includes(this.record(id).task.status))
+        return this.describe(this.record(id).task);
+      const result = this.patch(id, {
+        status: "queued",
+        phase: "等待恢复",
+        error: undefined,
+        errorCode: undefined,
+      });
       this.scheduler.kick();
       return result;
     }
-    if (action === "pause" && !["queued", "running"].includes(task.status)) return task;
-    if (action === "cancel" && ["completed", "cancelled"].includes(task.status)) return task;
+    if (action === "pause" && !["queued", "running"].includes(task.status))
+      return this.describe(task);
+    if (action === "cancel" && ["completed", "cancelled"].includes(task.status))
+      return this.describe(task);
     this.scheduler.stop(id);
     return this.patch(id, {
       status: action === "pause" ? "paused" : "cancelled",
       phase: action === "pause" ? "已暂停" : "已取消",
       error: undefined,
+      errorCode: undefined,
     });
   }
   async delete(id: string) {
@@ -176,7 +216,7 @@ export class NovelDownloadService {
         this.db.delete("task", id);
         this.db.delete("plan", id);
       });
-      return task;
+      return this.describe(task);
     } finally {
       this.deleting.delete(id);
     }
@@ -198,7 +238,12 @@ export class NovelDownloadService {
       if (isZlibrary(row.raw)) {
         const client = this.options.zlibrary;
         if (!client) throw new AppError("SOURCE_NOT_FOUND", "Z-Library 数据源未配置");
-        this.patch(id, { status: "running", phase: "下载整本文件", error: undefined });
+        this.patch(id, {
+          status: "running",
+          phase: "下载整本文件",
+          error: undefined,
+          errorCode: undefined,
+        });
         const book = await client.book(task.bookUrl, signal);
         this.patch(id, { fileFormat: book.format, total: book.size ?? 0, completed: 0 });
         let lastProgress = 0;
@@ -220,10 +265,24 @@ export class NovelDownloadService {
           fileFormat: file.format,
           completed: file.size ?? 0,
           total: file.size ?? 0,
+          artifacts: [
+            {
+              format: file.format,
+              status: "ready",
+              name: `${task.name}.${file.format}`,
+              url: `/api/v1/novels/downloads/${encodeURIComponent(id)}/file`,
+              size: file.size,
+            },
+          ],
         });
         return;
       }
-      this.patch(id, { status: "running", phase: "读取目录", error: undefined });
+      this.patch(id, {
+        status: "running",
+        phase: "读取目录",
+        error: undefined,
+        errorCode: undefined,
+      });
       let plan = this.db.get<Plan>("plan", id);
       if (!plan) {
         const catalog = await this.engine.execute<Catalog>(
@@ -287,7 +346,17 @@ export class NovelDownloadService {
       this.patch(id, { phase: "生成 EPUB / TXT", current: undefined });
       await this.export(id, plan, signal);
       signal.throwIfAborted();
-      this.patch(id, { status: "completed", phase: "已完成" });
+      const artifacts = await Promise.all(
+        (["epub", "txt"] as const).map(async (format) => ({
+          format,
+          status: "ready" as const,
+          name: `${this.exportName(task)}.${format}`,
+          url: `/api/v1/novels/downloads/${encodeURIComponent(id)}/${format}`,
+          size: (await stat(path.join(directory, `book.${format}`))).size,
+        })),
+      );
+      signal.throwIfAborted();
+      this.patch(id, { status: "completed", phase: "已完成", artifacts });
       this.quality?.record("novel", source.task.sourceId, version, {
         id: `${id}:completed`,
         operation: "download",
@@ -306,6 +375,10 @@ export class NovelDownloadService {
           status: "failed",
           phase: "下载失败",
           error: error instanceof Error ? error.message : String(error),
+          errorCode:
+            error instanceof SourceError || error instanceof AppError
+              ? error.code
+              : "DOWNLOAD_ERROR",
         });
     }
   }

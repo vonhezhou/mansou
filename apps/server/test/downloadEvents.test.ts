@@ -66,7 +66,7 @@ it("persists every progress update but reads and broadcasts only the latest snap
   vi.advanceTimersByTime(1);
   expect(all).toHaveBeenCalledOnce();
   expect(listener).toHaveBeenCalledOnce();
-  expect(listener.mock.calls[0][0]).toEqual(storage.listDownloads());
+  expect(listener.mock.calls[0][0]).toEqual(service.all());
   progress({ completed: 101 });
   vi.advanceTimersByTime(100);
   expect(listener).toHaveBeenCalledTimes(2);
@@ -146,7 +146,7 @@ it("serializes once per broadcast for multiple SSE subscribers without cloning t
   const clients = Array.from({ length: 4 }, () => vi.fn());
   const stops = clients.map((client) => service.subscribeSerialized(client));
   clients.forEach((client) => {
-    expect(JSON.parse(client.mock.calls[0][0])).toEqual(storage.listDownloads());
+    expect(JSON.parse(client.mock.calls[0][0])).toEqual(service.all());
     client.mockClear();
   });
   const stringify = vi.spyOn(JSON, "stringify");

@@ -1,5 +1,7 @@
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from "node:fs/promises";
 import os from "node:os";
+import { createReadStream, type ReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import path from "node:path";
 import { zipEntries } from "../../../scripts/lib/read-zip.mjs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +10,11 @@ import * as archive from "../src/services/downloads/archive.js";
 import { DownloadService } from "../src/services/downloads/downloadService.js";
 import { DownloadRepository } from "../src/services/downloads/downloadRepository.js";
 import type { DownloadRunner } from "../src/services/downloads/downloadRunner.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
+});
 
 let directory: string;
 let storage: ReturnType<typeof createStorage>;
@@ -22,6 +29,7 @@ beforeEach(async () => {
   repository = new DownloadRepository(storage);
   // 本组只导出已完成任务，不启动下载执行器。
   service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.init();
 });
 afterEach(async () => {
   await service.close();
@@ -32,6 +40,7 @@ afterEach(async () => {
 function saveTask(id: string, outputDir = images, version = "2026-10-29T00:00:00.000Z") {
   const task: DownloadTask = {
     id,
+    episodeId: "chapter",
     sourceKey: "mock",
     comicId: id,
     status: "completed",
@@ -44,6 +53,18 @@ function saveTask(id: string, outputDir = images, version = "2026-10-29T00:00:00
     outputDir,
   };
   repository.save(task);
+  repository.savePlan(id, {
+    title: id,
+    all: true,
+    outputDir,
+    episodes: [{ id: "chapter", directory: path.join(outputDir, "chapter"), images: ["page"] }],
+  });
+  repository.saveItem({
+    taskId: id,
+    imageKey: "page",
+    filePath: path.join(outputDir, "chapter", "0001.jpg"),
+    status: "completed",
+  });
   return task;
 }
 
@@ -101,42 +122,130 @@ it("rejects broken symlinks before opening an output file", async () => {
   await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("reuses a prepared archive but rebuilds after removal, task updates or related chapter updates", async () => {
+async function ready(id: string) {
+  await vi.waitFor(() => expect(service.find(id)?.artifacts?.[0]?.status).toBe("ready"));
+  return (await service.openCbz(id))!;
+}
+
+it("清单文件在 ZIP 读取前缺失时拒绝打包，错误不会成为未处理异常", async () => {
+  const output = path.join(directory, "missing.cbz");
+  await expect(
+    archive.zipDirectory(images, output, [
+      { full: path.join(images, "missing.jpg"), relative: "00001/000001.jpg" },
+    ]),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("异步准备去重，GET 不启动打包，成品丢失后可以重新准备", async () => {
   await writeFile(path.join(images, "chapter", "0001.jpg"), "first image");
   const task = saveTask("all");
-  const zip = vi.spyOn(archive, "zipDirectory");
-  const first = (await service.exportCbz(task.id))!;
-  const opened = (await service.openCbz(task.id))!;
+  await expect(service.openCbz(task.id)).rejects.toMatchObject({ code: "DOWNLOAD_NOT_COMPLETED" });
+  const [first, second] = await Promise.all([
+    service.exportCbz(task.id),
+    service.exportCbz(task.id),
+  ]);
+  expect(first?.artifacts?.[0].status).toBe("pending");
+  expect(second?.artifacts?.[0].status).toBe("pending");
+  const opened = await ready(task.id);
+  expect(service.find(task.id)?.artifacts?.[0].size).toBeGreaterThan(0);
+  expect(service.find(task.id)).not.toHaveProperty("plan");
   const chunks: Buffer[] = [];
   for await (const chunk of opened.stream) chunks.push(Buffer.from(chunk));
-  expect(zip).toHaveBeenCalledTimes(1);
+  expect(zipEntries(Buffer.concat(chunks)).map((entry) => entry.name)).toEqual([
+    "00001/000001.jpg",
+  ]);
   expect(zipEntries(Buffer.concat(chunks))[0].data.toString()).toBe("first image");
-  await rm(first.path);
+  expect((await service.exportCbz(task.id))?.artifacts?.[0].status).toBe("ready");
+  await rm(opened.path);
+  await expect(service.openCbz(task.id)).rejects.toMatchObject({ code: "DOWNLOAD_NOT_COMPLETED" });
   await service.exportCbz(task.id);
-  expect(zip).toHaveBeenCalledTimes(2);
-  saveTask("all", images, "2026-10-29T00:00:01.000Z");
-  await service.exportCbz(task.id);
-  expect(zip).toHaveBeenCalledTimes(3);
-  saveTask("chapter", path.join(images, "chapter"));
-  await service.exportCbz(task.id);
-  expect(zip).toHaveBeenCalledTimes(4);
-  await writeFile(path.join(images, "chapter", "0001.jpg"), "updated image");
-  saveTask("chapter", path.join(images, "chapter"), "2026-10-29T00:00:02.000Z");
-  await service.exportCbz(task.id);
-  expect(zip).toHaveBeenCalledTimes(5);
-  expect(zipEntries(await readFile(first.path))[0].data.toString()).toBe("updated image");
+  (await ready(task.id)).stream.destroy();
 });
 
-it("does not cache a failed archive or leave a temporary output behind", async () => {
+it("缺图导致打包失败而不改变下载完成状态，补齐后可重试且排除残留文件", async () => {
   saveTask("all");
-  const zip = vi.spyOn(archive, "zipDirectory").mockRejectedValueOnce(new Error("disk failure"));
-  await expect(service.exportCbz("all")).rejects.toThrow("disk failure");
-  expect((await readdir(directory)).some((file) => file.endsWith(".tmp"))).toBe(false);
   await service.exportCbz("all");
-  expect(zip).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(service.find("all")?.artifacts?.[0].status).toBe("failed"));
+  expect(service.find("all")?.status).toBe("completed");
+  expect(service.find("all")?.artifacts?.[0].error).toContain("图片缺失");
+  expect((await readdir(directory)).some((file) => file.endsWith(".tmp"))).toBe(false);
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "repaired image");
+  await writeFile(path.join(images, "chapter", "0002.jpg"), "stale image");
+  await service.exportCbz("all");
+  const result = await ready("all");
+  result.stream.destroy();
+  const entries = zipEntries(await readFile(result.path));
+  expect(entries).toHaveLength(1);
+  expect(entries[0].data.toString()).toBe("repaired image");
 });
 
-it("invalidates a prepared archive even when a retry updates the task within the same timestamp", async () => {
+it("准备意图持久化，重启恢复 preparing，已就绪成品可直接取走", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  await service.close();
+  repository.save({
+    ...task,
+    archive: {
+      format: "cbz",
+      status: "preparing",
+      name: "book.cbz",
+      url: "/api/v1/downloads/all/cbz",
+    },
+  });
+  service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.init();
+  (await ready(task.id)).stream.destroy();
+  await service.close();
+  service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.init();
+  expect((await service.exportCbz(task.id))?.artifacts?.[0].status).toBe("ready");
+  (await service.openCbz(task.id))!.stream.destroy();
+});
+
+it("排队打包可取消和删除，调度器不会发布迟到成品", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  await service.close();
+  service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.exportCbz(task.id);
+  service.cancel(task.id);
+  await service.init();
+  expect(service.find(task.id)?.artifacts?.[0]).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("取消"),
+  });
+  await service.exportCbz(task.id);
+  await service.delete(task.id, true);
+  expect(service.find(task.id)).toBeNull();
+  expect(
+    (await readdir(directory)).some((file) => file.endsWith(".cbz") || file.endsWith(".tmp")),
+  ).toBe(false);
+});
+
+it("按任务目录顺序重命名归档条目，不按章节标题或落盘名称排序", async () => {
+  const task = saveTask("ordered");
+  const names = ["第2话", "第10话", "第1话"];
+  const episodes = [];
+  for (const [index, name] of names.entries()) {
+    const file = path.join(images, `${name}.jpg`);
+    await writeFile(file, `page-${index}`);
+    repository.saveItem({ taskId: task.id, imageKey: name, filePath: file, status: "completed" });
+    episodes.push({ id: name, directory: images, images: [name] });
+  }
+  repository.savePlan(task.id, { title: "ordered", all: true, outputDir: images, episodes });
+  await service.exportCbz(task.id);
+  const result = await ready(task.id);
+  result.stream.destroy();
+  const entries = zipEntries(await readFile(result.path));
+  expect(entries.map((entry) => entry.name)).toEqual([
+    "00001/000001.jpg",
+    "00002/000001.jpg",
+    "00003/000001.jpg",
+  ]);
+  expect(entries.map((entry) => entry.data.toString())).toEqual(["page-0", "page-1", "page-2"]);
+});
+
+it("同一时间戳重试图片也使旧归档失效，重复准备使用修复后的字节", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-29T00:00:00.000Z"));
   try {
@@ -144,34 +253,236 @@ it("invalidates a prepared archive even when a retry updates the task within the
     await writeFile(image, "old image");
     const task = saveTask("all");
     await service.close();
-    const runner = {
-      retryImage: async () => {
-        await writeFile(image, "retried image");
-        return {
-          downloaded: true,
-          item: {
-            id: "item",
-            task_id: task.id,
-            image_key: "page",
-            file_path: image,
-            status: "completed",
-            retry_count: 1,
-            error: null,
-            error_code: null,
-            updated_at: task.updatedAt,
-          },
-        };
+    const { DownloadRunner } = await import("../src/services/downloads/downloadRunner.js");
+    const runner = new DownloadRunner(
+      { get: () => ({}) } as any,
+      {
+        loadBytes: async () => ({
+          data: Buffer.from("retried image"),
+          contentType: "image/jpeg",
+          cached: false,
+        }),
       },
-    } as unknown as DownloadRunner;
+      repository,
+      { outputDir: directory, concurrency: 1, retries: 1 },
+    );
     service = new DownloadService(repository, runner, 1, vi.fn());
-    const zip = vi.spyOn(archive, "zipDirectory");
-    const prepared = (await service.exportCbz(task.id))!;
-    await service.retryImage(task.id, "page");
-    expect(service.find(task.id)?.updatedAt).toBe(task.updatedAt);
+    await service.init();
     await service.exportCbz(task.id);
-    expect(zip).toHaveBeenCalledTimes(2);
-    expect(zipEntries(await readFile(prepared.path))[0].data.toString()).toBe("retried image");
+    (await ready(task.id)).stream.destroy();
+    const timestamp = service.find(task.id)!.updatedAt;
+    await rm(image);
+    // waitFor 在假时钟下推进时间，先固定为归档发布时刻，验证同毫秒失效。
+    vi.setSystemTime(new Date(timestamp));
+    await service.retryImage(task.id, "page");
+    expect(service.find(task.id)!.updatedAt).toBe(timestamp);
+    expect(service.find(task.id)?.artifacts?.[0].status).toBe("failed");
+    await service.exportCbz(task.id);
+    const result = await ready(task.id);
+    result.stream.destroy();
+    expect(zipEntries(await readFile(result.path))[0].data.toString()).toBe("retried image");
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([true, false])(
+  "共享图片的重试仍在途时不发布归档，重试任务已有目录：%s",
+  async (hasDirectory) => {
+    await writeFile(path.join(images, "chapter", "0001.jpg"), "old image");
+    const task = saveTask("all");
+    const writer = saveTask("writer");
+    if (!hasDirectory) repository.save({ ...writer, outputDir: undefined });
+    await service.close();
+    let release!: () => void;
+    let entered!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const { DownloadRunner } = await import("../src/services/downloads/downloadRunner.js");
+    const runner = new DownloadRunner(
+      { get: () => ({}) } as any,
+      {
+        loadBytes: async () => {
+          entered();
+          await held;
+          return { data: Buffer.from("new image"), contentType: "image/jpeg", cached: false };
+        },
+      },
+      repository,
+      { outputDir: directory, concurrency: 1, retries: 1 },
+    );
+    service = new DownloadService(repository, runner, 2, vi.fn());
+    await service.init();
+    await service.exportCbz(task.id);
+    (await ready(task.id)).stream.destroy();
+    repository.saveItem({ taskId: "writer", imageKey: "page", status: "failed" });
+    const retry = service.retryImage("writer", "page");
+    try {
+      await started;
+      expect(service.find(task.id)?.artifacts?.[0].status).toBe("failed");
+      await service.exportCbz(task.id);
+      await vi.waitFor(() =>
+        expect(service.find(task.id)?.artifacts?.[0]).toMatchObject({
+          status: "failed",
+          error: expect.stringContaining("共享图片"),
+        }),
+      );
+      await expect(service.openCbz(task.id)).rejects.toMatchObject({
+        code: "DOWNLOAD_NOT_COMPLETED",
+      });
+    } finally {
+      release();
+      await retry;
+    }
+    await service.exportCbz(task.id);
+    const result = await ready(task.id);
+    result.stream.destroy();
+    expect(zipEntries(await readFile(result.path))[0].data.toString()).toBe("new image");
+  },
+);
+
+it("重启仅清理本任务的残留临时归档，取消状态不会恢复成排队", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  await service.close();
+  repository.save({
+    ...task,
+    archive: {
+      format: "cbz",
+      status: "failed",
+      error: "已取消",
+      name: "book.cbz",
+      url: "/api/v1/downloads/all/cbz",
+    },
+  });
+  const stale = `${images}.all.cbz.00000000-0000-0000-0000-000000000001.tmp`;
+  const other = `${images}.other.cbz.00000000-0000-0000-0000-000000000001.tmp`;
+  await writeFile(stale, "partial archive");
+  await writeFile(other, "other task archive");
+  storage.close();
+  storage = createStorage(directory);
+  repository = new DownloadRepository(storage);
+  service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.init();
+  await expect(readFile(stale)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await readFile(other)).toString()).toBe("other task archive");
+  expect(service.find(task.id)?.artifacts?.[0]).toMatchObject({
+    status: "failed",
+    error: "已取消",
+  });
+  expect(repository.plan(task.id)?.episodes[0].images).toEqual(["page"]);
+});
+
+function holdArchiveReader() {
+  let entered!: () => void;
+  let destroying!: () => void;
+  let finish: (() => void) | undefined;
+  let released = false;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const stopped = new Promise<void>((resolve) => {
+    destroying = resolve;
+  });
+  const reader = new Readable({
+    read() {},
+    destroy(error, callback) {
+      destroying();
+      finish = () => callback(error);
+      if (released) finish();
+    },
+  });
+  vi.mocked(createReadStream).mockImplementationOnce(() => {
+    entered();
+    return reader as ReadStream;
+  });
+  return {
+    reader,
+    started,
+    stopped,
+    release() {
+      released = true;
+      finish?.();
+    },
+  };
+}
+
+it("取消打包后立即重提仍等待旧读取关闭，不发布迟到成品", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  const input = holdArchiveReader();
+  try {
+    await service.exportCbz(task.id);
+    await input.started;
+    service.cancel(task.id);
+    await service.exportCbz(task.id);
+    await input.stopped;
+    expect(input.reader.closed).toBe(false);
+    expect(service.find(task.id)?.artifacts?.[0].status).toBe("pending");
+    input.release();
+    (await ready(task.id)).stream.destroy();
+    expect(input.reader.closed).toBe(true);
+    expect((await readdir(directory)).some((name) => name.endsWith(".tmp"))).toBe(false);
+  } finally {
+    input.release();
+  }
+});
+
+it("关闭等待打包读取结束再退出，持久化 pending 后重启继续准备", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  const input = holdArchiveReader();
+  let closed = false;
+  let closing: Promise<void> | undefined;
+  try {
+    await service.exportCbz(task.id);
+    await input.started;
+    closing = service.close().then(() => {
+      closed = true;
+    });
+    await input.stopped;
+    expect(closed).toBe(false);
+    expect(service.find(task.id)?.artifacts?.[0].status).toBe("pending");
+  } finally {
+    input.release();
+    await closing;
+  }
+  expect(input.reader.closed).toBe(true);
+  expect((await readdir(directory)).some((name) => name.endsWith(".tmp"))).toBe(false);
+  storage.close();
+  storage = createStorage(directory);
+  repository = new DownloadRepository(storage);
+  service = new DownloadService(repository, {} as DownloadRunner, 1, vi.fn());
+  await service.init();
+  (await ready(task.id)).stream.destroy();
+});
+
+it("删除准备中的任务等待读取关闭，期间拒绝重提且不遗留计划或成品", async () => {
+  await writeFile(path.join(images, "chapter", "0001.jpg"), "image");
+  const task = saveTask("all");
+  const input = holdArchiveReader();
+  let deleting: ReturnType<DownloadService["delete"]> | undefined;
+  try {
+    await service.exportCbz(task.id);
+    await input.started;
+    deleting = service.delete(task.id, true);
+    await input.stopped;
+    expect(repository.find(task.id)).not.toBeNull();
+    await expect(service.exportCbz(task.id)).rejects.toMatchObject({ code: "DOWNLOAD_BUSY" });
+    expect(() =>
+      service.create({ sourceKey: task.sourceKey, comicId: task.comicId, all: true }),
+    ).toThrow("Wait for the previous download to be deleted");
+  } finally {
+    input.release();
+    await deleting;
+  }
+  expect(service.find(task.id)).toBeNull();
+  expect(repository.plan(task.id)).toBeUndefined();
+  expect(
+    (await readdir(directory)).some((name) => name.endsWith(".cbz") || name.endsWith(".tmp")),
+  ).toBe(false);
 });

@@ -8,6 +8,7 @@
 - [配置参考](configuration.md)：环境变量、默认值、数据目录和代理。
 - [鉴权说明](auth.md)：管理员初始化、会话、API Token 和密码恢复。
 - [API 文档](api.md)：OpenAPI、接口与事件格式。
+- [第三方接入指南](third-party-api.md)：复用现有 API 的搜索、详情、异步整本下载与 HTTP 成品交付。
 - [源兼容记录](source_compatibility.md)：历史验证矩阵和排查流程，不代表当前所有源均可用。
 
 ## 开发与贡献

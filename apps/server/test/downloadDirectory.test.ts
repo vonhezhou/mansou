@@ -156,6 +156,10 @@ it("漫画直接写入个人目录，修改配置后仍可重试与导出", asyn
   await vi.waitFor(() => expect(built!.context.downloads.find(task.id)?.status).toBe("completed"));
   const completed = built!.context.downloads.find(task.id)!;
   expect(completed.outputDir?.startsWith(settings.comics.personalDir + path.sep)).toBe(true);
+  await built!.context.downloads.exportCbz(task.id);
+  await vi.waitFor(() =>
+    expect(built!.context.downloads.find(task.id)?.artifacts?.[0]?.status).toBe("ready"),
+  );
   const exported = await built!.context.downloads.openCbz(task.id);
   expect(exported?.path.startsWith(settings.comics.personalDir + path.sep)).toBe(true);
   exported?.stream.destroy();

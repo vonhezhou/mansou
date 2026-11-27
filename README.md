@@ -92,6 +92,7 @@ pnpm dev
 | [部署说明](doc/deployment.md)             | Docker、NAS/VPS、HTTPS、升级与备份恢复     |
 | [配置参考](doc/configuration.md)          | 环境变量、默认值、数据目录与代理           |
 | [鉴权说明](doc/auth.md)                   | 管理员初始化、API Token、密码恢复          |
+| [第三方接入](doc/third-party-api.md)       | 搜索、详情、异步整本下载及文件交付示例     |
 | [API 文档](doc/api.md)                    | OpenAPI 契约、请求与响应、SSE              |
 | [服务端架构](doc/server_architecture.md)  | 领域服务、插件运行时与存储边界             |
 | [前端架构](doc/web_architecture.md)       | 网页结构与交互约定                         |

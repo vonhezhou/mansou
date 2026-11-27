@@ -1,8 +1,10 @@
 import { NovelStorage } from "./novels.js";
 import { SourceQualityStorage } from "./sourceQuality.js";
-import type { DownloadTask, DownloadItem, SourceRecord } from "./records.js";
+import type { DownloadTask, DownloadItem, SourceRecord, DownloadPlan } from "./records.js";
 export type {
   DownloadTask,
+  DownloadArtifact,
+  DownloadPlan,
   DownloadStatus,
   DownloadPhase,
   DownloadItem,
@@ -227,9 +229,23 @@ class AppStorage {
       );
   }
 
+  getDownloadPlan(id: string): DownloadPlan | undefined {
+    const row = this.db
+      .prepare("select plan_json from download_plans where task_id = ?")
+      .get(id) as { plan_json: string } | undefined;
+    return row ? (JSON.parse(row.plan_json) as DownloadPlan) : undefined;
+  }
+  saveDownloadPlan(id: string, plan: DownloadPlan) {
+    this.db
+      .prepare(
+        "insert into download_plans(task_id, plan_json) values (?, ?) on conflict(task_id) do update set plan_json = excluded.plan_json",
+      )
+      .run(id, JSON.stringify(plan));
+  }
   deleteDownload(id: string) {
     this.db.transaction(() => {
       this.deleteDownloadItems(id);
+      this.db.prepare("delete from download_plans where task_id = ?").run(id);
       this.db.prepare("delete from downloads where id = ?").run(id);
     })();
   }
@@ -488,6 +504,14 @@ function migrate(db: Database.Database) {
           primary key(kind, source_key)
         );
         insert into schema_migrations(version, applied_at) values (9, datetime('now'));
+      `);
+    })();
+  }
+  if (version < 10) {
+    db.transaction(() => {
+      db.exec(`
+        create table if not exists download_plans (task_id text primary key, plan_json text not null);
+        insert into schema_migrations(version, applied_at) values (10, datetime('now'));
       `);
     })();
   }

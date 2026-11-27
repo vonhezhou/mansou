@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import type { DownloadTask, StorageDatabase } from "@mansou/storage";
+import type { DownloadTask, StorageDatabase, DownloadPlan } from "@mansou/storage";
 
 /** SQLite is the authority; callers receive snapshots, never shared mutable tasks. */
 export class DownloadRepository {
@@ -18,6 +18,12 @@ export class DownloadRepository {
   }
   save(task: DownloadTask) {
     this.storage.saveDownload(task);
+  }
+  plan(id: string) {
+    return this.storage.getDownloadPlan(id);
+  }
+  savePlan(id: string, plan: DownloadPlan) {
+    this.storage.saveDownloadPlan(id, plan);
   }
   delete(id: string) {
     this.storage.deleteDownload(id);

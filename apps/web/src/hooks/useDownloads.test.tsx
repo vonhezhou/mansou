@@ -226,7 +226,7 @@ it("fetches the new last page once if the requested page disappears after record
 });
 
 it("keeps export feedback active until preparation succeeds and does not start a browser download on failure", async () => {
-  let finish!: (value: { path: string }) => void;
+  let finish!: (value: DownloadTask) => void;
   const prepare = vi
     .spyOn(mansouApi, "exportDownloadCbz")
     .mockReturnValueOnce(
@@ -243,7 +243,12 @@ it("keeps export feedback active until preparation succeeds and does not start a
   expect(state.taskOperations.a).toContain("正在准备 CBZ");
   expect(click).not.toHaveBeenCalled();
   await act(async () => {
-    finish({ path: "/server/book.cbz" });
+    finish({
+      ...task("a", "completed"),
+      artifacts: [
+        { format: "cbz", status: "ready", name: "book.cbz", url: "/api/v1/downloads/a/cbz" },
+      ],
+    });
     await pending;
   });
   expect(click).toHaveBeenCalledOnce();
@@ -270,4 +275,100 @@ it("文件型漫画通过原始文件接口保存到本机", async () => {
   expect(archive).not.toHaveBeenCalled();
   expect(hrefs).toHaveLength(1);
   expect(hrefs[0]).toContain("/downloads/file/file");
+});
+
+it("异步打包轮询就绪后才下载，后台失败保留错误并允许重试", async () => {
+  vi.useFakeTimers();
+  const preparing = {
+    ...task("a", "completed"),
+    artifacts: [
+      {
+        format: "cbz",
+        status: "preparing" as const,
+        name: "book.cbz",
+        url: "/api/v1/downloads/a/cbz",
+      },
+    ],
+  };
+  vi.spyOn(mansouApi, "exportDownloadCbz").mockResolvedValue(preparing);
+  const poll = vi
+    .spyOn(mansouApi, "getDownload")
+    .mockResolvedValueOnce({
+      ...preparing,
+      artifacts: [{ ...preparing.artifacts[0], status: "failed", error: "磁盘写入失败" }],
+    })
+    .mockResolvedValueOnce({
+      ...preparing,
+      artifacts: [{ ...preparing.artifacts[0], status: "ready" }],
+    });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = state.downloadAction(preparing, "download-local");
+    });
+    expect(click).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      await pending;
+    });
+    expect(state.taskErrors.a).toBe("磁盘写入失败");
+    expect(click).not.toHaveBeenCalled();
+    await act(async () => {
+      pending = state.downloadAction(preparing, "download-local");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      await pending;
+    });
+    expect(poll).toHaveBeenCalledTimes(2);
+    expect(click).toHaveBeenCalledOnce();
+    expect(state.taskErrors.a).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("离开页面会中止打包轮询，迟到的就绪响应不触发文件下载", async () => {
+  vi.useFakeTimers();
+  const preparing = {
+    ...task("a", "completed"),
+    artifacts: [
+      {
+        format: "cbz",
+        status: "preparing" as const,
+        name: "book.cbz",
+        url: "/api/v1/downloads/a/cbz",
+      },
+    ],
+  };
+  vi.spyOn(mansouApi, "exportDownloadCbz").mockResolvedValue(preparing);
+  let finish!: (value: DownloadTask) => void;
+  const poll = vi.spyOn(mansouApi, "getDownload").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  let pending!: Promise<void>;
+  try {
+    await act(async () => {
+      pending = state.downloadAction(preparing, "download-local");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const signal = poll.mock.calls[0][1]!;
+    await act(async () => root.render(null));
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      finish({ ...preparing, artifacts: [{ ...preparing.artifacts[0], status: "ready" }] });
+      await pending;
+    });
+    expect(click).not.toHaveBeenCalled();
+    expect(poll).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -668,6 +668,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
+    /**
+     * 取消内容下载或排队、准备中的 CBZ
+     * @description 内容下载取消后 status 为 cancelled。已完成内容的 CBZ 取消后任务仍为 completed，成品变为 failed；就绪成品不撤销。响应确认取消意图，调度槽位等待在途读取关闭才释放。
+     */
     post: operations["cancelDownload"];
     delete?: never;
     options?: never;
@@ -684,6 +688,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
+    /**
+     * 暂停排队或运行中的内容下载
+     * @description 不暂停已完成内容的 CBZ 准备；停止打包使用 cancel。
+     */
     post: operations["pauseDownload"];
     delete?: never;
     options?: never;
@@ -700,6 +708,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
+    /**
+     * 继续暂停或失败的内容下载
+     * @description 不重启失败的 CBZ 准备；重新准备使用 POST cbz。
+     */
     post: operations["resumeDownload"];
     delete?: never;
     options?: never;
@@ -730,8 +742,13 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /** 传输已就绪 CBZ，不启动打包 */
     get: operations["downloadCbz"];
     put?: never;
+    /**
+     * 异步准备 CBZ，重复提交复用排队、准备中或有效成品
+     * @description 内容下载必须已完成。通过单任务查询或 SSE 等待 artifacts 中的 cbz 就绪。共享图片仍在下载或重试时会异步失败，应等写入完成后重新准备。失败后可再次 POST；请求与断开不控制后台任务生命周期。
+     */
     post: operations["exportDownloadCbz"];
     delete?: never;
     options?: never;
@@ -1350,7 +1367,8 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /** 查询一个小说下载任务及其成品 */
+    get: operations["getNovelDownload"];
     put?: never;
     post?: never;
     /** deleteNovelDownload */
@@ -1672,6 +1690,7 @@ export interface components {
       maxPage?: number;
       next?: string | null;
     };
+    /** @description 每个源的首批结果、失败或冷却跳过记录。存在失败不等于整体请求失败；继续翻页使用单源搜索接口。 */
     AggregatedSearchItem: {
       skipped?: boolean;
       /** Format: date-time */
@@ -1681,17 +1700,30 @@ export interface components {
       result?: components["schemas"]["SearchResult"];
       error?: string;
     };
-    ComicDetails: components["schemas"]["Comic"] &
-      ({
-        file?: components["schemas"]["SourceFile"];
-        comicId?: string;
-        chapters?: {
-          [key: string]: string;
-        };
-        thumbnails?: string[];
-      } & {
-        [key: string]: unknown;
-      });
+    ComicDetails: {
+      sourceKey: string;
+      comicId: string;
+      title: string;
+      cover?: string;
+      subtitle?: string;
+      description?: string;
+      tags?: {
+        [key: string]: string[];
+      };
+      file?: components["schemas"]["SourceFile"];
+      /** @description 章节 ID 到标题的映射；无章节的图片源由服务端处理默认章节。 */
+      chapters?: {
+        [key: string]: string;
+      };
+      thumbnails?: string[];
+      recommend?: components["schemas"]["Comic"][];
+      uploader?: string;
+      uploadTime?: string;
+      updateTime?: string;
+      url?: string;
+    } & {
+      [key: string]: unknown;
+    };
     EpisodePages: {
       images: string[];
     };
@@ -1711,14 +1743,31 @@ export interface components {
       sourceKey: string;
       comicId: string;
       episodeId?: string;
-      all?: boolean;
+      /**
+       * @description 整本必须显式传 true；范围为本任务固定的源目录，不代表作品已经完结。
+       * @default false
+       */
+      all: boolean;
     };
     DownloadLog: {
       time: string;
       phase: string;
       message: string;
     };
+    DownloadArtifact: {
+      format: string;
+      /** @enum {string} */
+      status: "pending" | "preparing" | "ready" | "failed";
+      name: string;
+      /** @description 同源 API 路径，获取文件仍需携带 Bearer 或管理员会话；仅 ready 时可下载。 */
+      url: string;
+      /** @description 成品字节数，尚未确定时省略。 */
+      size?: number;
+      error?: string;
+    };
+    /** @description 实例级共享任务。completed 表示内容下载完成；CBZ 是否已生成以 artifacts 为准。按资源与目的地复用任务，不提供调用方独立所有权或严格请求幂等。 */
     DownloadTask: {
+      artifacts?: components["schemas"]["DownloadArtifact"][];
       fileFormat?: string;
       /** @enum {string} */
       destination?: "public" | "personal" | "custom";
@@ -1731,7 +1780,9 @@ export interface components {
       title?: string;
       /** @enum {string} */
       status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+      /** @description 展示用阶段，不作为机器状态枚举；自动化使用 status 和 artifacts。 */
       phase: string;
+      /** @description 图片型任务按页计数，原文件按字节；totalKnown 为 false 时不能计算最终百分比。 */
       total: number;
       /** @description False while chapter discovery is incomplete. Total counts discovered pages; omit for legacy tasks with a known total. */
       totalKnown?: boolean;
@@ -1999,7 +2050,10 @@ export interface components {
       tocPages: number;
       chapters: components["schemas"]["NovelChapter"][];
     };
+    /** @description 章节型任务 completed 时 EPUB/TXT 均已生成；文件型任务保留上游原格式。实例级共享任务，不支持调用方独立取消。 */
     NovelTask: {
+      artifacts?: components["schemas"]["DownloadArtifact"][];
+      errorCode?: string;
       fileFormat?: string;
       /** @enum {string} */
       destination?: "public" | "personal" | "custom";
@@ -2013,7 +2067,9 @@ export interface components {
       /** @enum {string} */
       status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
       phase: string;
+      /** @description 已完成章节数；文件型任务为接收字节数。 */
       completed: number;
+      /** @description 章节数或文件字节数；读取目录期间及未知文件大小时为 0，不应计算百分比。 */
       total: number;
       all: boolean;
       start: number;
@@ -2070,7 +2126,13 @@ export interface components {
     NovelDownloadRequest: {
       destination?: components["schemas"]["DownloadDestination"];
       sourceId: string;
-      book: components["schemas"]["NovelBook"];
+      book: {
+        name: string;
+        /** @default  */
+        author: string;
+        /** Format: uri */
+        bookUrl: string;
+      };
       /** @default true */
       all: boolean;
       /** @default 1 */
@@ -2953,6 +3015,7 @@ export interface operations {
           "application/json": components["schemas"]["SearchPlan"];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   aggregatedSearch: {
@@ -2977,6 +3040,7 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   searchSource: {
@@ -3005,6 +3069,7 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   getComicDetails: {
@@ -3028,6 +3093,7 @@ export interface operations {
           "application/json": components["schemas"]["ComicDetails"];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   getComicDetailsByQuery: {
@@ -3052,6 +3118,7 @@ export interface operations {
           "application/json": components["schemas"]["ComicDetails"];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   getEpisodePages: {
@@ -3076,6 +3143,7 @@ export interface operations {
           "application/json": components["schemas"]["EpisodePages"];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   getEpisodePagesByQuery: {
@@ -3101,6 +3169,7 @@ export interface operations {
           "application/json": components["schemas"]["EpisodePages"];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   getImage: {
@@ -3148,6 +3217,7 @@ export interface operations {
           "application/json": components["schemas"]["DownloadTask"][];
         };
       };
+      default: components["responses"]["Error"];
     };
   };
   createDownload: {
@@ -3174,6 +3244,7 @@ export interface operations {
       };
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   subscribeDownloads: {
@@ -3192,6 +3263,7 @@ export interface operations {
         };
         content?: never;
       };
+      default: components["responses"]["Error"];
     };
   };
   getDownload: {
@@ -3215,6 +3287,7 @@ export interface operations {
         };
       };
       404: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   deleteDownload: {
@@ -3241,6 +3314,7 @@ export interface operations {
       };
       404: components["responses"]["Error"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   listDownloadItems: {
@@ -3264,6 +3338,7 @@ export interface operations {
         };
       };
       404: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   listDownloadItemsPage: {
@@ -3292,6 +3367,7 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       404: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   retryDownloadImage: {
@@ -3326,6 +3402,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   retryFailedDownloadImages: {
@@ -3351,6 +3428,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   cancelDownload: {
@@ -3376,6 +3454,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   pauseDownload: {
@@ -3401,6 +3480,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   resumeDownload: {
@@ -3426,6 +3506,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   rerunDownload: {
@@ -3451,6 +3532,7 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   downloadCbz: {
@@ -3467,15 +3549,18 @@ export interface operations {
       /** @description CBZ archive */
       200: {
         headers: {
+          "Content-Disposition"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/zip": string;
         };
       };
+      400: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   exportDownloadCbz: {
@@ -3489,21 +3574,29 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description 有效成品已经就绪 */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            taskId: string;
-            path: string;
-          };
+          "application/json": components["schemas"]["DownloadTask"];
         };
       };
+      /** @description 已排队或正在准备 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DownloadTask"];
+        };
+      };
+      400: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["DownloadConflict"];
       503: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   downloadSourceFile: {
@@ -3526,20 +3619,9 @@ export interface operations {
           "application/octet-stream": string;
         };
       };
-      /** @description 任务不存在 */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description 文件尚未完成 */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   downloadNovelFile: {
@@ -3562,20 +3644,9 @@ export interface operations {
           "application/octet-stream": string;
         };
       };
-      /** @description 任务不存在 */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description 文件尚未完成 */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   getDownloadSettings: {
@@ -4649,34 +4720,11 @@ export interface operations {
           "application/x-ndjson": components["schemas"]["NovelSearchEvent"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   getNovelCatalog: {
@@ -4701,34 +4749,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelCatalog"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   previewNovelChapter: {
@@ -4753,27 +4778,10 @@ export interface operations {
           "application/json": components["schemas"]["NovelPreview"];
         };
       };
-      /** @description 输入无效或章节不在当前目录 */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description 书源不存在 */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description 规则不支持或上游抓取失败 */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   listNovelDownloads: {
@@ -4794,34 +4802,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"][];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   createNovelDownload: {
@@ -4846,34 +4831,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   pauseNovelDownload: {
@@ -4896,34 +4858,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   resumeNovelDownload: {
@@ -4946,34 +4885,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   cancelNovelDownload: {
@@ -4996,34 +4912,36 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"];
         };
       };
-      /** @description Invalid input */
-      400: {
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
+    };
+  };
+  getNovelDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 当前任务快照 */
+      200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
+        content: {
+          "application/json": components["schemas"]["NovelTask"];
         };
-        content?: never;
       };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   deleteNovelDownload: {
@@ -5046,34 +4964,11 @@ export interface operations {
           "application/json": components["schemas"]["NovelTask"];
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   exportNovelEpub: {
@@ -5096,34 +4991,11 @@ export interface operations {
           "application/epub+zip": string;
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+      default: components["responses"]["Error"];
     };
   };
   exportNovelTxt: {
@@ -5146,34 +5018,10 @@ export interface operations {
           "text/plain; charset=utf-8": string;
         };
       };
-      /** @description Invalid input */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Operation conflicts with task state */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unsupported rule or upstream failure */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
+      400: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
     };
   };
 }

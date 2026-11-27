@@ -11,7 +11,28 @@ export type DownloadPhase =
   | "failed"
   | "cancelled";
 
+export type DownloadArtifact = {
+  format: string;
+  status: "pending" | "preparing" | "ready" | "failed";
+  name: string;
+  url: string;
+  size?: number;
+  error?: string;
+};
+
+// 下载计划只用于恢复与归档，不进入公开任务快照。
+export type DownloadPlan = {
+  title: string;
+  all: boolean;
+  outputDir: string;
+  episodes: Array<{ id: string; directory: string; images?: string[] }>;
+};
+
 export type DownloadTask = {
+  artifacts?: DownloadArtifact[];
+  archive?: DownloadArtifact;
+  contentRevision?: number;
+  archiveRevision?: string;
   fileFormat?: string;
   id: string;
   sourceKey: string;

@@ -6,6 +6,7 @@ import { buildApp } from "../src/app.js";
 import { readConfig } from "../src/config/config.js";
 import { readAuthConfig } from "../src/auth/config.js";
 import { ZlibraryClient, ZLIBRARY_KEY } from "../src/sources/zlibrary/client.js";
+import { matchesContract } from "./helpers/contract.js";
 import { NovelSessionStore } from "../src/services/novels/sessionStore.js";
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -126,6 +127,7 @@ it("书籍与漫画从正常搜索入口获取文件详情，两类下载任务�
   const comic = await context.search.search(ZLIBRARY_KEY, "漫画");
   const detail = await context.sources.comicDetails(ZLIBRARY_KEY, comic.comics[0].id);
   expect(detail.file?.format).toBe("pdf");
+  matchesContract("ComicDetails", detail);
   context.novelDownloads.init();
   await context.downloads.init();
   const novelTask = context.novelDownloads.create({
@@ -149,6 +151,17 @@ it("书籍与漫画从正常搜索入口获取文件详情，两类下载任务�
     completed: bytes.length,
     total: bytes.length,
   });
+  const snapshot = await app.inject(`/api/v1/novels/downloads/${novelTask.id}`);
+  expect(snapshot.statusCode).toBe(200);
+  matchesContract("NovelTask", snapshot.json());
+  matchesContract("DownloadTask", finished);
+  expect(snapshot.json().artifacts[0]).toMatchObject({
+    format: "pdf",
+    status: "ready",
+    size: bytes.length,
+  });
+  expect((await app.inject(`/api/v1/downloads/${comicTask.id}/cbz`)).statusCode).toBe(400);
+  expect((await app.inject(`/api/v1/novels/downloads/${novelTask.id}/txt`)).statusCode).toBe(400);
   for (const url of [
     `/api/v1/novels/downloads/${novelTask.id}/file`,
     `/api/v1/downloads/${comicTask.id}/file`,

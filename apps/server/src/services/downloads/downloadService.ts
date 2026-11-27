@@ -1,7 +1,7 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { rm, stat, rename } from "node:fs/promises";
+import { rm, stat, rename, readdir } from "node:fs/promises";
 import type { DownloadTask } from "@mansou/storage";
 import { AppError } from "../../errors.js";
 import { zipDirectory } from "./archive.js";
@@ -28,8 +28,7 @@ export class DownloadService {
   private readonly serializedListeners = new Set<(snapshot: string) => void>();
   private changeTimer?: ReturnType<typeof setTimeout>;
   private readonly deleting = new Map<string, Promise<DownloadTask>>();
-  private readonly archives = new Map<string, { version: string; path: string }>();
-  private readonly archiveRevisions = new Map<string, number>();
+  private readonly contentExecutions = new Set<string>();
   private initialized = false;
   private closing?: Promise<void>;
   constructor(
@@ -46,7 +45,16 @@ export class DownloadService {
   ) {
     this.scheduler = new DownloadScheduler(
       concurrency,
-      () => this.repository.queuedIds().filter((id) => !this.deleting.has(id)),
+      () =>
+        this.repository
+          .all()
+          .filter(
+            (task) =>
+              !this.deleting.has(task.id) &&
+              (task.status === "queued" ||
+                (task.status === "completed" && task.archive?.status === "pending")),
+          )
+          .map((task) => task.id),
       (id, signal) => this.run(id, signal),
       onError,
     );
@@ -55,10 +63,16 @@ export class DownloadService {
   async init() {
     if (this.initialized) return;
     this.assertOpen();
-    for (const task of this.all()) {
+    for (const task of this.repository.all()) {
+      if (task.outputDir && task.archive) await this.cleanArchiveTemporaryFiles(task);
       const resume = task.status === "running" || task.status === "queued";
       this.repository.save({
         ...task,
+        contentRevision: task.contentRevision ?? 0,
+        archive:
+          task.archive?.status === "preparing"
+            ? { ...task.archive, status: "pending" }
+            : task.archive,
         downloadDir: task.downloadDir ?? this.runner.defaultDirectory,
         logs: task.logs ?? [],
         phase: task.phase ?? task.status,
@@ -81,18 +95,51 @@ export class DownloadService {
     this.scheduler.kick();
   }
   all() {
-    return this.repository.all().map((task) => this.withDestination(task));
+    const tasks = this.repository.all();
+    return tasks.map((task) => this.withDestination(task, tasks));
   }
   find(id: string) {
     const task = this.repository.find(id);
     return task ? this.withDestination(task) : task;
   }
-  private withDestination(task: DownloadTask): DownloadTask {
+  private withDestination(task: DownloadTask, tasks?: DownloadTask[]): DownloadTask {
+    const { contentRevision, archiveRevision, archive, ...publicTask } = task;
+    void contentRevision;
+    const artifact =
+      archive &&
+      archive.status === "ready" &&
+      archiveRevision !== this.archiveVersion(task.outputDir!, tasks)
+        ? { ...archive, status: "failed" as const, error: "内容已更新，请重新准备 CBZ" }
+        : archive;
     return {
-      ...task,
+      ...publicTask,
+      artifacts:
+        task.fileFormat === "pending"
+          ? []
+          : task.fileFormat
+            ? [
+                {
+                  format: task.fileFormat,
+                  status:
+                    task.status === "completed"
+                      ? "ready"
+                      : ["failed", "cancelled"].includes(task.status)
+                        ? "failed"
+                        : "pending",
+                  error: ["failed", "cancelled"].includes(task.status)
+                    ? (task.error ?? "任务已取消")
+                    : undefined,
+                  name: `${task.title ?? task.comicId}.${task.fileFormat}`,
+                  url: `/api/v1/downloads/${encodeURIComponent(task.id)}/file`,
+                  ...(task.status === "completed" ? { size: task.completed } : {}),
+                },
+              ]
+            : artifact
+              ? [artifact]
+              : [],
       destination:
         task.destination ??
-        this.classifyDirectory?.(task.downloadDir ?? this.runner.defaultDirectory) ??
+        (task.downloadDir ? this.classifyDirectory?.(task.downloadDir) : undefined) ??
         "custom",
     };
   }
@@ -138,13 +185,14 @@ export class DownloadService {
       total: 0,
       completed: 0,
       logs: [],
+      contentRevision: 0,
       createdAt: now,
       updatedAt: now,
     };
     this.repository.save(task);
     this.emitChange(true);
     if (this.initialized) this.scheduler.kick();
-    return task;
+    return this.find(task.id)!;
   }
   rerun(id: string) {
     const task = this.editable(id);
@@ -168,6 +216,16 @@ export class DownloadService {
   }
   cancel(id: string) {
     const task = this.editable(id);
+    const stored = this.repository.find(id);
+    if (
+      stored?.status === "completed" &&
+      ["pending", "preparing"].includes(stored.archive?.status ?? "")
+    ) {
+      this.scheduler.stop(id);
+      return this.update(id, {
+        archive: { ...stored.archive!, status: "failed", error: "CBZ 准备已取消，可重新准备" },
+      });
+    }
     if (!task || terminal.has(task.status)) return task;
     this.scheduler.stop(id);
     return this.update(
@@ -213,12 +271,10 @@ export class DownloadService {
         await this.scheduler.wait(id);
         if (deleteFiles && task.outputDir) {
           await rm(task.outputDir, { recursive: true, force: true });
-          await rm(`${task.outputDir}.cbz`, { force: true });
+          await rm(this.archivePath(task), { force: true });
         }
         const deleted = this.find(id) ?? task;
         this.repository.delete(id);
-        this.archives.delete(id);
-        this.archiveRevisions.delete(id);
         this.emitChange(true);
         return deleted;
       })
@@ -233,42 +289,86 @@ export class DownloadService {
     return deleting;
   }
   async exportCbz(id: string) {
-    const task = this.editable(id);
+    this.editable(id);
+    const task = this.repository.find(id);
     if (!task) return null;
     if (task.fileFormat)
       throw new AppError("VALIDATION_ERROR", "此任务提供原始文件，请使用文件下载接口");
     if (task.status !== "completed" || !task.outputDir)
       throw new AppError("DOWNLOAD_NOT_COMPLETED", "Only completed download tasks can be exported");
-    const directory = task.outputDir;
-    return this.scheduler.execute(id, async (signal) => {
-      signal.throwIfAborted();
-      const version = this.archiveVersion(directory);
-      const cached = this.archives.get(id);
-      if (cached?.version === version) {
-        try {
-          await stat(cached.path);
-          signal.throwIfAborted();
-          return { taskId: id, path: cached.path };
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-      }
-      this.archives.delete(id);
-      const cbzPath = `${directory}.cbz`;
-      const temporary = `${cbzPath}.${randomUUID()}.tmp`;
+    if (["pending", "preparing"].includes(task.archive?.status ?? "")) return this.find(id);
+    if (
+      task.archive?.status === "ready" &&
+      task.archiveRevision === this.archiveVersion(task.outputDir)
+    ) {
       try {
-        await zipDirectory(directory, temporary);
-        signal.throwIfAborted();
-        await rename(temporary, cbzPath);
-        if (this.archiveVersion(directory) === version)
-          this.archives.set(id, { version, path: cbzPath });
-        return { taskId: id, path: cbzPath };
+        await stat(this.archivePath(task));
+        this.editable(id);
+        return this.find(id);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    // 文件检查会让出执行权，重新确认任务没有被删除或被另一请求开始准备。
+    this.editable(id);
+    const latest = this.repository.find(id);
+    if (!latest) return null;
+    if (["pending", "preparing"].includes(latest.archive?.status ?? "")) return this.find(id);
+    this.update(id, {
+      archive: {
+        format: "cbz",
+        status: "pending",
+        name: `${task.title ?? task.comicId}.cbz`,
+        url: `/api/v1/downloads/${encodeURIComponent(id)}/cbz`,
+      },
+      archiveRevision: undefined,
+    });
+    if (this.initialized) this.scheduler.kick();
+    return this.find(id);
+  }
+  private async cleanArchiveTemporaryFiles(task: DownloadTask) {
+    const archivePath = this.archivePath(task);
+    const directory = path.dirname(archivePath);
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    const prefix = `${path.basename(archivePath)}.`;
+    await Promise.all(
+      entries
+        .filter(
+          (entry) =>
+            entry.startsWith(prefix) &&
+            /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.tmp$/.test(
+              entry.slice(prefix.length),
+            ),
+        )
+        .map((entry) => rm(path.join(directory, entry), { force: true })),
+    );
+  }
+  private relatedContentBusy(task: DownloadTask) {
+    return this.relatedTasks(task.outputDir!).some(
+      (other) => other.status === "running" || this.contentExecutions.has(other.id),
+    );
+  }
+  private executeContent<T>(id: string, work: (signal: AbortSignal) => Promise<T>) {
+    const done = this.scheduler.execute(id, async (signal) => {
+      try {
+        return await work(signal);
       } finally {
-        await rm(temporary, { force: true });
+        this.contentExecutions.delete(id);
       }
     });
+    this.contentExecutions.add(id);
+    return done;
   }
-  private archiveVersion(directory: string) {
+  private archivePath(task: DownloadTask) {
+    return `${task.outputDir}.${task.id}.cbz`;
+  }
+  private relatedTasks(directory: string, tasks = this.repository.all()) {
     const contains = (parent: string, child: string) => {
       const relative = path.relative(parent, child);
       return (
@@ -276,21 +376,95 @@ export class DownloadService {
         (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
       );
     };
-    // 全本与单章任务可能共享目录，任一相关任务更新都使归档失效。
-    return JSON.stringify(
-      this.all()
-        .filter(
-          (task) =>
-            task.outputDir &&
-            (contains(directory, task.outputDir) || contains(task.outputDir, directory)),
-        )
-        .map((task) => [task.id, task.updatedAt, this.archiveRevisions.get(task.id) ?? 0]),
+    return tasks.filter(
+      (task) =>
+        task.outputDir &&
+        (contains(directory, task.outputDir) || contains(task.outputDir, directory)),
     );
   }
-
+  private archiveVersion(directory: string, tasks = this.repository.all()) {
+    return JSON.stringify(
+      this.relatedTasks(directory, tasks).map((task) => [task.id, task.contentRevision ?? 0]),
+    );
+  }
+  private async runArchive(task: DownloadTask, signal: AbortSignal) {
+    const version = this.archiveVersion(task.outputDir!);
+    const temporary = `${this.archivePath(task)}.${randomUUID()}.tmp`;
+    this.update(task.id, { archive: { ...task.archive!, status: "preparing" } });
+    try {
+      signal.throwIfAborted();
+      if (this.relatedContentBusy(task))
+        throw new Error("共享图片正在下载或重试，请等待完成后重新准备 CBZ");
+      const plan = this.repository.plan(task.id);
+      if (!plan)
+        throw new Error("下载任务缺少章节清单，请先删除旧任务记录（保留文件）再创建下载任务");
+      const files: Array<{ full: string; relative: string }> = [];
+      for (const [chapterIndex, episode] of plan.episodes.entries()) {
+        if (!episode.images?.length) throw new Error("章节图片清单为空，拒绝生成不完整 CBZ");
+        for (const [pageIndex, key] of episode.images.entries()) {
+          signal.throwIfAborted();
+          const full = await this.repository.completedFile(task.id, key);
+          if (!full) throw new Error("已下载图片缺失，请恢复下载后重新准备 CBZ");
+          files.push({
+            full,
+            relative: `${String(chapterIndex + 1).padStart(5, "0")}/${String(pageIndex + 1).padStart(6, "0")}${path.extname(full)}`,
+          });
+        }
+      }
+      await zipDirectory(task.outputDir!, temporary, files, signal);
+      signal.throwIfAborted();
+      if (version !== this.archiveVersion(task.outputDir!))
+        throw new Error("打包期间内容发生变化，请重新准备 CBZ");
+      const size = (await stat(temporary)).size;
+      signal.throwIfAborted();
+      await rename(temporary, this.archivePath(task));
+      signal.throwIfAborted();
+      if (this.relatedContentBusy(task) || version !== this.archiveVersion(task.outputDir!))
+        throw new Error("打包期间内容发生变化，请重新准备 CBZ");
+      this.update(task.id, {
+        archive: { ...task.archive!, status: "ready", size },
+        archiveRevision: version,
+      });
+    } catch (error) {
+      if (!signal.aborted && !this.deleting.has(task.id))
+        this.update(task.id, {
+          archive: {
+            ...task.archive!,
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
   async openCbz(id: string) {
-    const result = await this.exportCbz(id);
-    return result ? { ...result, stream: createReadStream(result.path) } : null;
+    this.editable(id);
+    const task = this.repository.find(id);
+    if (!task) return null;
+    if (task.fileFormat)
+      throw new AppError("VALIDATION_ERROR", "此任务提供原始文件，请使用文件下载接口");
+    if (
+      task.archive?.status !== "ready" ||
+      task.archiveRevision !== this.archiveVersion(task.outputDir!)
+    )
+      throw new AppError("DOWNLOAD_NOT_COMPLETED", "请先准备 CBZ 并等待成品就绪");
+    const file = this.archivePath(task);
+    try {
+      await stat(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      this.update(id, {
+        archive: { ...task.archive, status: "failed", error: "CBZ 文件缺失，请重新准备" },
+      });
+      throw new AppError("DOWNLOAD_NOT_COMPLETED", "CBZ 文件缺失，请重新准备");
+    }
+    return {
+      path: file,
+      name: task.archive.name,
+      size: task.archive.size,
+      stream: createReadStream(file),
+    };
   }
   async openFile(id: string) {
     const task = this.editable(id);
@@ -312,12 +486,12 @@ export class DownloadService {
   async retryImage(id: string, imageKey: string) {
     const task = this.retryable(id);
     if (!task) return null;
-    return this.scheduler.execute(id, (signal) => this.retry(task, imageKey, signal));
+    return this.executeContent(id, (signal) => this.retry(task, imageKey, signal));
   }
   async retryFailedImages(id: string) {
     const task = this.retryable(id);
     if (!task) return null;
-    return this.scheduler.execute(id, async (signal) => {
+    return this.executeContent(id, async (signal) => {
       const results = [];
       const retryImage = this.runner.createImageRetry(task, signal);
       for (const imageKey of this.repository.failedImageKeys(id)) {
@@ -347,6 +521,8 @@ export class DownloadService {
     signal: AbortSignal,
     retryImage = (key: string) => this.runner.retryImage(task, key, signal),
   ) {
+    // 在任何写入开始前改变版本，阻止并发打包发布旧版本或混合内容。
+    this.update(task.id, {});
     const result = await retryImage(imageKey);
     signal.throwIfAborted();
     const latest = this.find(task.id)!;
@@ -364,8 +540,11 @@ export class DownloadService {
     return task;
   }
   private async run(id: string, signal: AbortSignal) {
-    const task = this.find(id);
-    if (!task || task.status !== "queued" || signal.aborted || this.deleting.has(id)) return;
+    const task = this.repository.find(id);
+    if (!task || signal.aborted || this.deleting.has(id)) return;
+    if (task.status === "completed" && task.archive?.status === "pending")
+      return this.runArchive(task, signal);
+    if (task.status !== "queued") return;
     const version = this.quality?.version("comic", task.sourceKey);
     const started = performance.now();
     const progress = (patch: Partial<DownloadTask>, log?: string) => {
@@ -373,6 +552,7 @@ export class DownloadService {
       if (this.deleting.has(id)) return;
       this.update(id, patch, log);
     };
+    this.contentExecutions.add(id);
     try {
       progress({ status: "running" });
       const work = () => this.runner.run(task, signal, progress);
@@ -406,20 +586,22 @@ export class DownloadService {
         },
         `${classified.code}: ${classified.message}`,
       );
+    } finally {
+      this.contentExecutions.delete(id);
     }
   }
   private update(id: string, patch: Partial<DownloadTask>, log?: string) {
-    const previous = this.find(id);
+    const previous = this.repository.find(id);
     if (!previous) return null;
     const task = { ...previous, ...patch, updatedAt: new Date().toISOString() };
     if (log)
       task.logs = [...task.logs, { time: task.updatedAt, phase: task.phase, message: log }].slice(
         -100,
       );
+    if (!("archive" in patch)) task.contentRevision = (previous.contentRevision ?? 0) + 1;
     this.repository.save(task);
-    this.archiveRevisions.set(id, (this.archiveRevisions.get(id) ?? 0) + 1);
-    this.emitChange(patch.status !== undefined);
-    return task;
+    this.emitChange(patch.status !== undefined || patch.archive !== undefined);
+    return this.find(id);
   }
   subscribe(listener: (tasks: DownloadTask[]) => void) {
     this.listeners.add(listener);
@@ -507,7 +689,9 @@ export class DownloadService {
   private async shutdown() {
     const closing = this.scheduler.close();
     // Running tasks are queued for restart; explicit pauses/cancellations stay as-is.
-    for (const task of this.all()) {
+    for (const task of this.repository.all()) {
+      if (task.archive?.status === "preparing")
+        this.update(task.id, { archive: { ...task.archive, status: "pending" } });
       if (task.status === "running")
         this.update(task.id, { status: "queued", phase: "queued", current: undefined });
     }

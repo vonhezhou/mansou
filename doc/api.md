@@ -1,6 +1,6 @@
 # API 与客户端生成
 
-本文档记录 `apps/server` 当前 HTTP API 契约、OpenAPI 导出方式和客户端生成建议。
+本文档记录 `apps/server` 当前 HTTP API 契约、OpenAPI 导出方式和客户端生成建议。第三方完成搜索、详情与整本下载的调用顺序、认证、状态及示例见[第三方接入指南](third-party-api.md)。
 
 ## OpenAPI
 
@@ -151,8 +151,13 @@ POST /api/v1/downloads/{taskId}/resume
 POST /api/v1/downloads/{taskId}/cancel
 POST /api/v1/downloads/{taskId}/rerun
 POST /api/v1/downloads/{taskId}/cbz
+GET /api/v1/downloads/{taskId}/cbz
 DELETE /api/v1/downloads/{taskId}?files=true
 ```
+
+CBZ POST 异步返回任务快照：202 表示排队/准备中，200 表示已有有效成品。单任务 GET 与 SSE 的 `artifacts` 提供准备状态、格式、下载 URL、名称、大小和错误；GET CBZ 只传输就绪成品，不再在文件请求里打包。漫画 `completed` 仍表示图片下载完成。打包失败可重复 POST，不重新抓取图片。
+
+漫画任务的章节/图片计划存入独立的 `download_plans` 表，恢复沿用计划，归档按清单顺序生成。新旧任务共享图片缓存，但归档文件按任务 ID 区分；没有计划的既有完成任务需重新创建下载，不扫描目录猜测清单。
 
 失败图片：
 
@@ -241,7 +246,7 @@ data: [{"id":"task-id","status":"running"}]
 
 ## 小说实验接口
 
-`/api/v1/novels` 提供书源 JSON 导入与规则读取、合集订阅、搜索、目录、文本下载任务及 EPUB / TXT 导出。接口类型和请求参数以 OpenAPI YAML 为准；小说与漫画任务分别列出。兼容范围、更新语义和恢复粒度见[小说说明](novels.md)。
+`/api/v1/novels` 提供书源 JSON 导入与规则读取、合集订阅、搜索、目录、文本下载任务及 EPUB / TXT 导出。接口类型和请求参数以 OpenAPI YAML 为准；小说与漫画任务分别列出，小说支持 `GET /api/v1/novels/downloads/{id}` 单任务查询，响应 `artifacts` 提供最终文件信息。兼容范围、更新语义和恢复粒度见[小说说明](novels.md)。
 
 ## 源质量与搜索计划
 

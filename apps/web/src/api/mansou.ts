@@ -187,6 +187,8 @@ export const mansouApi = {
     return api<DownloadItemsPage>(`/downloads/${encodeURIComponent(taskId)}/items/page?${query}`);
   },
   listDownloads: () => api<DownloadTask[]>("/downloads"),
+  getDownload: (taskId: string, signal?: AbortSignal) =>
+    api<DownloadTask>(`/downloads/${encodeURIComponent(taskId)}`, { signal }),
   listDownloadItems: (taskId: string) =>
     api<DownloadItem[]>(`/downloads/${encodeURIComponent(taskId)}/items`),
   retryDownloadItem: (taskId: string, imageKey: string) =>
@@ -207,8 +209,8 @@ export const mansouApi = {
     api(`/downloads/${encodeURIComponent(taskId)}/cancel`, { method: "POST" }),
   rerunDownload: (taskId: string) =>
     api(`/downloads/${encodeURIComponent(taskId)}/rerun`, { method: "POST" }),
-  exportDownloadCbz: (taskId: string) =>
-    api<{ path: string }>(`/downloads/${encodeURIComponent(taskId)}/cbz`, { method: "POST" }),
+  exportDownloadCbz: (taskId: string, signal?: AbortSignal) =>
+    api<DownloadTask>(`/downloads/${encodeURIComponent(taskId)}/cbz`, { method: "POST", signal }),
   downloadDownloadCbzUrl: (taskId: string) =>
     `${apiBase}/downloads/${encodeURIComponent(taskId)}/cbz`,
   downloadFileUrl: (taskId: string) => `${apiBase}/downloads/${encodeURIComponent(taskId)}/file`,

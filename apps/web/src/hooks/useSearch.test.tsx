@@ -72,13 +72,14 @@ afterEach(async () => {
 });
 it("opens details without loading chapter images or changing the search source", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { chapter: "第一章" },
   });
   const pages = vi.spyOn(mansouApi, "episodePages").mockResolvedValue({ images: ["page.jpg"] });
   await act(async () => state.openComic({ id: "comic", title: "漫画" }, "detail-source"));
-  expect(state.details?.id).toBe("comic");
+  expect(state.details?.comicId).toBe("comic");
   expect(pages).not.toHaveBeenCalled();
   expect(changeSource).not.toHaveBeenCalled();
   await act(async () => state.previewEpisode("chapter"));
@@ -90,7 +91,8 @@ it("opens details without loading chapter images or changing the search source",
 });
 it("uses the current search source by default and preserves an explicit result source", async () => {
   const details = vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: {},
   });
@@ -105,13 +107,15 @@ it("uses the current search source by default and preserves an explicit result s
 
 it("clears detail state when navigating to downloads so it cannot reopen on return", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { chapter: "第一章" },
   });
-  vi.spyOn(mansouApi, "createDownload").mockResolvedValue({ id: "task" } as Awaited<
-    ReturnType<typeof mansouApi.createDownload>
-  >);
+  vi.spyOn(mansouApi, "createDownload").mockResolvedValue({
+    sourceKey: "source",
+    comicId: "task",
+  } as Awaited<ReturnType<typeof mansouApi.createDownload>>);
   await act(async () => state.openComic({ id: "comic", title: "漫画" }, "detail-source"));
   await act(async () => state.createDownload("all"));
   expect(navigate).toHaveBeenCalledWith("downloads");
@@ -120,7 +124,8 @@ it("clears detail state when navigating to downloads so it cannot reopen on retu
 
 it("keeps failed downloads visible in the detail dialog", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { chapter: "第一章" },
   });
@@ -128,22 +133,27 @@ it("keeps failed downloads visible in the detail dialog", async () => {
   await act(async () => state.openComic({ id: "comic", title: "漫画" }, "detail-source"));
   await act(async () => state.createDownload("all"));
   expect(navigate).not.toHaveBeenCalled();
-  expect(state.details?.id).toBe("comic");
+  expect(state.details?.comicId).toBe("comic");
   expect(state.downloadCreateStatus).toContain("失败 1");
   expect(state.downloadCreateStatus).toContain("下载失败");
 });
 
 it("keeps only failed chapters selected so retry does not resubmit successful chapters", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { a: "第一章", b: "第二章", c: "第三章" },
   });
   const create = vi
     .spyOn(mansouApi, "createDownload")
-    .mockResolvedValueOnce({ id: "a" } as Awaited<ReturnType<typeof mansouApi.createDownload>>)
+    .mockResolvedValueOnce({ sourceKey: "source", comicId: "a" } as Awaited<
+      ReturnType<typeof mansouApi.createDownload>
+    >)
     .mockRejectedValueOnce(new Error("漫画源请求超时"))
-    .mockResolvedValue({ id: "task" } as Awaited<ReturnType<typeof mansouApi.createDownload>>);
+    .mockResolvedValue({ sourceKey: "source", comicId: "task" } as Awaited<
+      ReturnType<typeof mansouApi.createDownload>
+    >);
   await act(async () => state.openComic({ id: "comic", title: "漫画" }));
   await act(async () => state.selectEpisodes("all"));
   await act(async () => state.createDownload("selected"));
@@ -159,7 +169,8 @@ it("keeps only failed chapters selected so retry does not resubmit successful ch
 
 it("does not navigate or submit downloads when no chapters are selected", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { a: "第一章" },
   });
@@ -172,7 +183,8 @@ it("does not navigate or submit downloads when no chapters are selected", async 
 
 it("does not replace a new comic's selection when an old batch fails after closing details", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "comic",
+    sourceKey: "source",
+    comicId: "comic",
     title: "漫画",
     chapters: { a: "第一章", b: "第二章" },
   });
@@ -209,7 +221,7 @@ it("shows pending details immediately and ignores a response after the dialog is
   expect(state.pendingComic).toBeNull();
   expect(state.searchBusy).toBe(false);
   await act(async () => {
-    response.resolve({ id: "slow", title: "慢请求" });
+    response.resolve({ sourceKey: "source", comicId: "slow", title: "慢请求" });
     await opening;
   });
   expect(state.details).toBeNull();
@@ -222,7 +234,7 @@ it("keeps a failed detail dialog available for retry without showing an old requ
     .spyOn(mansouApi, "comicDetails")
     .mockReturnValueOnce(older.promise)
     .mockReturnValueOnce(newer.promise)
-    .mockResolvedValue({ id: "new", title: "新漫画" });
+    .mockResolvedValue({ sourceKey: "source", comicId: "new", title: "新漫画" });
   let first: Promise<void>;
   let second: Promise<void>;
   await act(async () => {
@@ -233,7 +245,7 @@ it("keeps a failed detail dialog available for retry without showing an old requ
     second = state.openComic({ id: "new", title: "新漫画" });
   });
   await act(async () => {
-    older.resolve({ id: "old", title: "旧漫画" });
+    older.resolve({ sourceKey: "source", comicId: "old", title: "旧漫画" });
     await first;
   });
   expect(state.loadingDetails).toBe(true);
@@ -247,7 +259,7 @@ it("keeps a failed detail dialog available for retry without showing an old requ
   expect(state.loadingDetails).toBe(false);
   await act(async () => state.openComic(state.pendingComic!.comic, state.pendingComic!.sourceKey));
   expect(load).toHaveBeenCalledTimes(3);
-  expect(state.details?.id).toBe("new");
+  expect(state.details?.comicId).toBe("new");
   expect(state.detailError).toBeNull();
   expect(state.pendingComic).toBeNull();
 });
@@ -442,7 +454,8 @@ it("limits aggregate concurrency and does not start queued sources after cancell
 
 it("stops chapter counting, preserves completed counts and does not request remaining chapters", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "book",
+    sourceKey: "source",
+    comicId: "book",
     title: "漫画",
     chapters: { a: "第一章", b: "第二章", c: "第三章" },
   });
@@ -472,7 +485,8 @@ it("stops chapter counting, preserves completed counts and does not request rema
 
 it("aborts a chapter preview on close and ignores its response after another comic opens", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "book",
+    sourceKey: "source",
+    comicId: "book",
     title: "漫画",
     chapters: { a: "第一章" },
   });
@@ -498,7 +512,8 @@ it("aborts a chapter preview on close and ignores its response after another com
 
 it("counts failed chapters as failures and retries only the chapters still missing counts", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "book",
+    sourceKey: "source",
+    comicId: "book",
     title: "漫画",
     chapters: { a: "第一章", b: "第二章" },
   });
@@ -518,7 +533,8 @@ it("counts failed chapters as failures and retries only the chapters still missi
 
 it("exposes chapter preview errors in the detail state and clears them on a successful retry", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "book",
+    sourceKey: "source",
+    comicId: "book",
     title: "漫画",
     chapters: { a: "第一章" },
   });
@@ -536,7 +552,8 @@ it("exposes chapter preview errors in the detail state and clears them on a succ
 
 it("keeps creating requested downloads in the background without redirecting after the dialog closes", async () => {
   vi.spyOn(mansouApi, "comicDetails").mockResolvedValue({
-    id: "book",
+    sourceKey: "source",
+    comicId: "book",
     title: "漫画",
     chapters: { a: "第一章" },
   });
