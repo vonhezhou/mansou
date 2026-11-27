@@ -42,48 +42,72 @@ export function DownloadSettingsPanel() {
       <h2>下载目的地</h2>
       {settings && (
         <>
-          <label>
-            公共目录
-            <input
-              value={settings.publicDir}
-              disabled={busy}
-              maxLength={4096}
-              onChange={(event) => setSettings({ ...settings, publicDir: event.target.value })}
-            />
-          </label>
-          <label>
-            个人目录
-            <input
-              value={settings.personalDir}
-              disabled={busy}
-              maxLength={4096}
-              onChange={(event) => setSettings({ ...settings, personalDir: event.target.value })}
-            />
-          </label>
-          <label>
-            默认目的地
-            <select
-              value={settings.defaultDestination}
-              disabled={busy}
-              onChange={(event) =>
-                setSettings({
-                  ...settings,
-                  defaultDestination: event.target.value as Settings["defaultDestination"],
-                })
-              }
-            >
-              <option value="public">公共</option>
-              <option value="personal">个人</option>
-            </select>
-          </label>
+          <div className="download-settings-libraries">
+            {(["comics", "books"] as const).map((library) => (
+              <fieldset key={library} disabled={busy}>
+                <legend>{library === "comics" ? "漫画" : "书籍"}</legend>
+                <label>
+                  公共目录
+                  <input
+                    value={settings[library].publicDir}
+                    maxLength={4096}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        [library]: { ...settings[library], publicDir: event.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  私人目录
+                  <input
+                    value={settings[library].personalDir}
+                    maxLength={4096}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        [library]: { ...settings[library], personalDir: event.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  默认目的地
+                  <select
+                    value={settings[library].defaultDestination}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        [library]: {
+                          ...settings[library],
+                          defaultDestination: event.target
+                            .value as Settings[typeof library]["defaultDestination"],
+                        },
+                      })
+                    }
+                  >
+                    <option value="public">公共</option>
+                    <option value="personal">私人</option>
+                  </select>
+                </label>
+              </fieldset>
+            ))}
+          </div>
           <p className="muted">
-            填写容器内的绝对路径，公共与个人目录必须独立。小说保存在各目录的 novels
-            子目录。已有任务沿用创建时的路径。
+            填写服务器上的绝对路径，Docker
+            部署时使用容器内路径。四个目录必须独立，已有任务沿用创建时的路径。
           </p>
         </>
       )}
       <button
-        disabled={busy || !settings?.publicDir.trim() || !settings.personalDir.trim()}
+        disabled={
+          busy ||
+          !settings ||
+          Object.values(settings).some(
+            ({ publicDir, personalDir }) => !publicDir.trim() || !personalDir.trim(),
+          )
+        }
         onClick={() => void save()}
       >
         {busy ? "保存中…" : "保存目的地"}

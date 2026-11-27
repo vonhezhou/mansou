@@ -7,7 +7,18 @@ import { DownloadActions } from "../features/search/DownloadActions.js";
 
 let container: HTMLDivElement;
 let root: Root;
-const settings = { publicDir: "/public", personalDir: "/personal", defaultDestination: "personal" };
+const settings = {
+  comics: {
+    publicDir: "/public-comics",
+    personalDir: "/private-comics",
+    defaultDestination: "personal",
+  },
+  books: {
+    publicDir: "/public-books",
+    personalDir: "/private-books",
+    defaultDestination: "public",
+  },
+};
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
@@ -32,21 +43,31 @@ async function change(element: HTMLInputElement | HTMLSelectElement, value: stri
   });
 }
 
-it("加载并保存公共、个人目录和默认目的地", async () => {
+it("分别加载并保存漫画与书籍的目录和默认目的地", async () => {
   await act(async () => root.render(<DownloadSettingsPanel />));
-  const inputs = container.querySelectorAll("input");
-  expect(inputs[0].value).toBe("/public");
-  expect(inputs[1].value).toBe("/personal");
-  expect(container.querySelector("select")!.value).toBe("personal");
-  await change(inputs[1], "/new-personal");
-  await change(container.querySelector("select")!, "public");
+  const [comics, books] = container.querySelectorAll("fieldset");
+  expect(comics.querySelector("legend")?.textContent).toBe("漫画");
+  expect(books.querySelector("legend")?.textContent).toBe("书籍");
+  expect([...container.querySelectorAll("input")].map((input) => input.value)).toEqual([
+    "/public-comics",
+    "/private-comics",
+    "/public-books",
+    "/private-books",
+  ]);
+  expect(comics.querySelector("select")!.value).toBe("personal");
+  expect(books.querySelector("select")!.value).toBe("public");
+  await change(books.querySelectorAll("input")[1], "/new-private-books");
+  await change(books.querySelector("select")!, "personal");
   await act(async () => container.querySelector("button")!.click());
   expect(client.api).toHaveBeenLastCalledWith("/settings/downloads", {
     method: "PUT",
     body: JSON.stringify({
       ...settings,
-      personalDir: "/new-personal",
-      defaultDestination: "public",
+      books: {
+        ...settings.books,
+        personalDir: "/new-private-books",
+        defaultDestination: "personal",
+      },
     }),
   });
   expect(container.textContent).toContain("下载目的地已保存");
@@ -63,11 +84,11 @@ it("漫画下载默认个人，手动切换公共后提交所选目的地", asyn
       />,
     ),
   );
-  expect(container.textContent).toContain("/personal");
+  expect(container.textContent).toContain("/private-comics");
   await act(async () => container.querySelector("button")!.click());
   expect(onCreateDownload).toHaveBeenLastCalledWith("selected", "personal");
   await change(container.querySelector("select")!, "public");
-  expect(container.textContent).toContain("/public");
+  expect(container.textContent).toContain("/public-comics");
   await act(async () => container.querySelectorAll("button")[1].click());
   expect(onCreateDownload).toHaveBeenLastCalledWith("all", "public");
 });

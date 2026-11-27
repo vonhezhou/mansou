@@ -2938,7 +2938,7 @@ components:
     DownloadDestination:
       type: string
       enum: [public, personal]
-    DownloadSettings:
+    DownloadLibrarySettings:
       type: object
       additionalProperties: false
       required: [publicDir, personalDir, defaultDestination]
@@ -2953,6 +2953,15 @@ components:
           maxLength: 4096
         defaultDestination:
           $ref: "#/components/schemas/DownloadDestination"
+    DownloadSettings:
+      type: object
+      additionalProperties: false
+      required: [comics, books]
+      properties:
+        comics:
+          $ref: "#/components/schemas/DownloadLibrarySettings"
+        books:
+          $ref: "#/components/schemas/DownloadLibrarySettings"
     CreateDownloadRequest:
       type: object
       additionalProperties: false

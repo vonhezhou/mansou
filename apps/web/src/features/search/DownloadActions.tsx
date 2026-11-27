@@ -15,7 +15,7 @@ export function DownloadActions(props: DownloadActionsProps) {
   const [destination, setDestination] = useState<"public" | "personal" | undefined>();
   return (
     <>
-      <DownloadDestinationField value={destination} onChange={setDestination} />
+      <DownloadDestinationField library="comics" value={destination} onChange={setDestination} />
       <p className="muted download-destination-note">
         下载在服务器后台运行，完成后可在下载中心获取文件。
       </p>

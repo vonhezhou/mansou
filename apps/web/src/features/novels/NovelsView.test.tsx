@@ -95,9 +95,16 @@ it.each(["完成后进入任务", "关闭后不跳转", "关闭后创建失败",
         if (url === "/api/v1/settings/downloads")
           return new Response(
             JSON.stringify({
-              publicDir: "/public",
-              personalDir: "/personal",
-              defaultDestination: "public",
+              comics: {
+                publicDir: "/public-comics",
+                personalDir: "/private-comics",
+                defaultDestination: "public",
+              },
+              books: {
+                publicDir: "/public-books",
+                personalDir: "/private-books",
+                defaultDestination: "public",
+              },
             }),
             { headers: { "content-type": "application/json" } },
           );

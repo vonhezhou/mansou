@@ -762,6 +762,22 @@
   margin: 0 0 8px;
   font-size: 16px;
 }
+.download-settings-libraries {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.download-settings-libraries fieldset {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.download-settings-libraries label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
 .setting-row {
   display: flex;
   align-items: center;

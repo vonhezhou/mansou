@@ -347,7 +347,12 @@ try {
   await api(`/novels/downloads/${task.id}/resume`, {});
   await waitTask(task.id, (task) => task.completed >= milestone.kill, "强制退出阈值");
   await stopServer("SIGKILL");
-  const directory = path.join(dataDir, "downloads/novels", task.id);
+  assert.equal(typeof task.downloadDir, "string", "任务必须返回固定下载目的地");
+  // 使用任务实际目的地，避免默认书籍目录调整后验收仍读取旧路径。
+  const downloadRoot = image
+    ? path.join(dataDir, path.relative("/data", task.downloadDir))
+    : task.downloadDir;
+  const directory = path.join(downloadRoot, task.id);
   const cached = (await readdir(directory))
     .filter((name) => /^\d+\.txt$/.test(name))
     .map((name) => Number.parseInt(name, 10) + 1)

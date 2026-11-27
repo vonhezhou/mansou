@@ -85,9 +85,16 @@ beforeEach(async () => {
     async <T,>(url: string, init?: RequestInit): Promise<T> => {
       if (url === "/settings/downloads")
         return {
-          publicDir: "/public",
-          personalDir: "/personal",
-          defaultDestination: "public",
+          comics: {
+            publicDir: "/public-comics",
+            personalDir: "/private-comics",
+            defaultDestination: "public",
+          },
+          books: {
+            publicDir: "/public-books",
+            personalDir: "/private-books",
+            defaultDestination: "public",
+          },
         } as T;
       return originalApi<T>(url, init);
     },

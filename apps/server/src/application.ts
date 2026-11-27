@@ -97,9 +97,9 @@ export function createApplication(
     }),
     config.downloadTaskConcurrency,
     onError,
-    (value, destination) => downloadDirectory.resolve(value, destination),
+    (value, destination) => downloadDirectory.resolve("comics", value, destination),
     quality,
-    (value) => downloadDirectory.classify(value),
+    (value) => downloadDirectory.classify("comics", value),
   );
   const novelSources = new NovelSourceService(
     storage.novels,
@@ -114,12 +114,10 @@ export function createApplication(
     novelSources,
     novelEngine,
     {
-      outputDir: path.join(paths.downloads, "novels"),
+      outputDir: path.join(paths.downloads, "books"),
       resolveDirectory: (value, destination) =>
-        value
-          ? downloadDirectory.resolve(value)
-          : path.join(downloadDirectory.resolve(undefined, destination), "novels"),
-      classifyDirectory: (value) => downloadDirectory.classify(value),
+        downloadDirectory.resolve("books", value, destination),
+      classifyDirectory: (value) => downloadDirectory.classify("books", value),
       concurrency: config.downloadTaskConcurrency,
       retries: config.downloadRetries,
       zlibrary,

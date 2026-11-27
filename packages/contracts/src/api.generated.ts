@@ -1697,10 +1697,14 @@ export interface components {
     };
     /** @enum {string} */
     DownloadDestination: "public" | "personal";
-    DownloadSettings: {
+    DownloadLibrarySettings: {
       publicDir: string;
       personalDir: string;
       defaultDestination: components["schemas"]["DownloadDestination"];
+    };
+    DownloadSettings: {
+      comics: components["schemas"]["DownloadLibrarySettings"];
+      books: components["schemas"]["DownloadLibrarySettings"];
     };
     CreateDownloadRequest: {
       destination?: components["schemas"]["DownloadDestination"];

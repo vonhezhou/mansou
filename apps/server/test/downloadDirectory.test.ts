@@ -18,9 +18,16 @@ async function setup() {
   directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "mansou-directory-")));
   built = await buildApp(undefined, { ...readConfig(), dataDir: directory });
   return {
-    publicDir: path.join(directory, "public"),
-    personalDir: path.join(directory, "personal"),
-    defaultDestination: "public" as const,
+    comics: {
+      publicDir: path.join(directory, "public-comics"),
+      personalDir: path.join(directory, "private-comics"),
+      defaultDestination: "public" as const,
+    },
+    books: {
+      publicDir: path.join(directory, "public-books"),
+      personalDir: path.join(directory, "private-books"),
+      defaultDestination: "personal" as const,
+    },
   };
 }
 
@@ -44,34 +51,37 @@ it("持久化双目的地，按目录区分同书任务，修改设置和重启�
   };
   const first = await create();
   const second = await create("personal");
-  expect(first.downloadDir).toBe(settings.publicDir);
+  expect(first.downloadDir).toBe(settings.comics.publicDir);
   expect(first.destination).toBe("public");
-  expect(second.downloadDir).toBe(settings.personalDir);
+  expect(second.downloadDir).toBe(settings.comics.personalDir);
   expect(second.destination).toBe("personal");
   expect(second.id).not.toBe(first.id);
   expect((await create("personal")).id).toBe(second.id);
   expect((await create("public")).id).toBe(first.id);
   const next = {
     ...settings,
-    personalDir: path.join(directory, "new-personal"),
-    defaultDestination: "personal" as const,
+    comics: {
+      ...settings.comics,
+      personalDir: path.join(directory, "new-personal"),
+      defaultDestination: "personal" as const,
+    },
   };
   built!.context.downloadDirectory.save(next);
   const third = await create();
-  expect(third.downloadDir).toBe(next.personalDir);
+  expect(third.downloadDir).toBe(next.comics.personalDir);
   expect(third.destination).toBe("personal");
   await built!.app.close();
   built = await buildApp(undefined, { ...readConfig(), dataDir: directory });
   expect(built.context.downloadDirectory.settings()).toEqual(next);
   expect(built.context.downloads.find(second.id)).toMatchObject({
-    downloadDir: settings.personalDir,
+    downloadDir: settings.comics.personalDir,
     destination: "personal",
   });
   await initializeApp(built.context);
   const resumed = built.context.downloads.resume(second.id);
-  expect(resumed?.downloadDir).toBe(settings.personalDir);
+  expect(resumed?.downloadDir).toBe(settings.comics.personalDir);
   const rerun = built.context.downloads.rerun(second.id);
-  expect(rerun?.downloadDir).toBe(settings.personalDir);
+  expect(rerun?.downloadDir).toBe(settings.comics.personalDir);
   expect(rerun?.destination).toBe("personal");
 });
 
@@ -81,10 +91,12 @@ it("拒绝相同、嵌套、软链接重叠、相对和不可写目录，失败�
   const file = path.join(directory, "file");
   await writeFile(file, "occupied");
   const alias = path.join(directory, "alias");
-  await symlink(settings.publicDir, alias);
+  await symlink(settings.comics.publicDir, alias);
   for (const personalDir of [
-    settings.publicDir,
-    path.join(settings.publicDir, "nested"),
+    settings.comics.publicDir,
+    settings.books.publicDir,
+    path.join(settings.books.personalDir, "nested"),
+    path.join(settings.comics.publicDir, "nested"),
     directory,
     alias,
     path.join(alias, "child"),
@@ -94,12 +106,12 @@ it("拒绝相同、嵌套、软链接重叠、相对和不可写目录，失败�
     const response = await built!.app.inject({
       method: "PUT",
       url: "/api/v1/settings/downloads",
-      payload: { ...settings, personalDir },
+      payload: { ...settings, comics: { ...settings.comics, personalDir } },
     });
     expect(response.statusCode).toBe(400);
     expect(built!.context.downloadDirectory.settings()).toEqual(settings);
   }
-  for (const payload of [{ destination: "invalid" }, { downloadDir: settings.publicDir }]) {
+  for (const payload of [{ destination: "invalid" }, { downloadDir: settings.comics.publicDir }]) {
     const response = await built!.app.inject({
       method: "POST",
       url: "/api/v1/downloads",
@@ -108,8 +120,8 @@ it("拒绝相同、嵌套、软链接重叠、相对和不可写目录，失败�
     expect(response.statusCode).toBe(400);
   }
   // 目的地故障不得回落到另一个目录。
-  await rm(settings.personalDir, { recursive: true });
-  await writeFile(settings.personalDir, "occupied");
+  await rm(settings.comics.personalDir, { recursive: true });
+  await writeFile(settings.comics.personalDir, "occupied");
   const response = await built!.app.inject({
     method: "POST",
     url: "/api/v1/downloads",
@@ -123,7 +135,7 @@ it("拒绝相同、嵌套、软链接重叠、相对和不可写目录，失败�
     payload: { sourceKey: "source", comicId: "book", destination: "public" },
   });
   expect(shared.statusCode).toBe(200);
-  expect(shared.json().downloadDir).toBe(settings.publicDir);
+  expect(shared.json().downloadDir).toBe(settings.comics.publicDir);
 });
 
 it("漫画直接写入个人目录，修改配置后仍可重试与导出", async () => {
@@ -139,13 +151,13 @@ it("漫画直接写入个人目录，修改配置后仍可重试与导出", asyn
   });
   built!.context.downloadDirectory.save({
     ...settings,
-    personalDir: path.join(directory, "new-personal"),
+    comics: { ...settings.comics, personalDir: path.join(directory, "new-personal") },
   });
   await vi.waitFor(() => expect(built!.context.downloads.find(task.id)?.status).toBe("completed"));
   const completed = built!.context.downloads.find(task.id)!;
-  expect(completed.outputDir?.startsWith(settings.personalDir + path.sep)).toBe(true);
+  expect(completed.outputDir?.startsWith(settings.comics.personalDir + path.sep)).toBe(true);
   const exported = await built!.context.downloads.openCbz(task.id);
-  expect(exported?.path.startsWith(settings.personalDir + path.sep)).toBe(true);
+  expect(exported?.path.startsWith(settings.comics.personalDir + path.sep)).toBe(true);
   exported?.stream.destroy();
   const shared = built!.context.downloads.create({
     sourceKey: "mock",
@@ -162,19 +174,24 @@ it("漫画直接写入个人目录，修改配置后仍可重试与导出", asyn
   expect(built!.context.downloads.find(shared.id)?.destination).toBe("public");
 });
 
-it("历史任务根据实际目录识别归属，旧默认设置作为公共目录", async () => {
+it("分别提供书籍和漫画的默认目录，历史漫画任务按实际目录识别归属", async () => {
   const settings = await setup();
-  expect(built!.context.downloadDirectory.settings()).toMatchObject({
-    publicDir: path.join(directory, "downloads"),
-    personalDir: path.join(directory, "downloads-personal"),
-    defaultDestination: "public",
+  expect(built!.context.downloadDirectory.settings()).toEqual({
+    comics: {
+      publicDir: path.join(directory, "downloads", "comics"),
+      personalDir: path.join(directory, "downloads-personal", "comics"),
+      defaultDestination: "public",
+    },
+    books: {
+      publicDir: path.join(directory, "downloads", "books"),
+      personalDir: path.join(directory, "downloads-personal", "books"),
+      defaultDestination: "public",
+    },
   });
-  built!.context.storage.setSetting("downloadDir", settings.publicDir);
-  expect(built!.context.downloadDirectory.settings().publicDir).toBe(settings.publicDir);
   built!.context.downloadDirectory.save(settings);
   for (const [downloadDir, expected] of [
-    [settings.publicDir, "public"],
-    [settings.personalDir, "personal"],
+    [settings.comics.publicDir, "public"],
+    [settings.comics.personalDir, "personal"],
     [path.join(directory, "old"), "custom"],
   ]) {
     await mkdir(downloadDir, { recursive: true });
@@ -203,7 +220,7 @@ it("小说双目的地直接生成 EPUB/TXT，配置变更、暂停与重启后�
     })
     .sources.find((source) => source.url === "https://novel.test")!;
   const book = { name: "测试小说", bookUrl: "https://novel.test/book" };
-  const request = async (destination: string) => {
+  const request = async (destination?: string) => {
     const response = await built!.app.inject({
       method: "POST",
       url: "/api/v1/novels/downloads",
@@ -225,17 +242,16 @@ it("小说双目的地直接生成 EPUB/TXT，配置变更、暂停与重启后�
           }
         : "测试章节正文") as never,
   );
-  const personal = await request("personal");
+  const personal = await request();
   const shared = await request("public");
   expect(personal.id).not.toBe(shared.id);
   expect((await request("personal")).id).toBe(personal.id);
-  expect(personal.downloadDir).toBe(path.join(settings.personalDir, "novels"));
-  expect(shared.downloadDir).toBe(path.join(settings.publicDir, "novels"));
+  expect(personal.downloadDir).toBe(settings.books.personalDir);
+  expect(shared.downloadDir).toBe(settings.books.publicDir);
   await built!.context.novelDownloads.action(personal.id, "pause");
   built!.context.downloadDirectory.save({
     ...settings,
-    personalDir: path.join(directory, "new-personal"),
-    defaultDestination: "personal",
+    books: { ...settings.books, personalDir: path.join(directory, "new-personal") },
   });
   await built!.app.close();
   built = await buildApp(undefined, { ...readConfig(), dataDir: directory });
@@ -265,6 +281,6 @@ it("小说双目的地直接生成 EPUB/TXT，配置变更、暂停与重启后�
     (await stat(path.join(personal.downloadDir, personal.id, "book.epub"))).size,
   ).toBeGreaterThan(0);
   const next = await request("personal");
-  expect(next.downloadDir).toBe(path.join(directory, "new-personal", "novels"));
+  expect(next.downloadDir).toBe(path.join(directory, "new-personal"));
   expect(next.id).not.toBe(personal.id);
 });

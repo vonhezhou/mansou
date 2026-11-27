@@ -5,6 +5,7 @@ import type { components } from "@mansou/contracts";
 import { AppError } from "../errors.js";
 
 type Settings = components["schemas"]["DownloadSettings"];
+type Library = keyof Settings;
 type Destination = components["schemas"]["DownloadTask"]["destination"];
 
 function contains(parent: string, child: string) {
@@ -15,20 +16,35 @@ function contains(parent: string, child: string) {
   );
 }
 
-function canonical(directory: string) {
+function canonical(directory: string): string {
+  const absolute = path.resolve(directory);
   try {
-    return realpathSync(directory);
+    return realpathSync(absolute);
   } catch {
-    return path.resolve(directory);
+    const parent = path.dirname(absolute);
+    return parent === absolute ? absolute : path.join(canonical(parent), path.basename(absolute));
   }
 }
 
-function assertSeparate(publicDir: string, personalDir: string) {
-  if (contains(publicDir, personalDir) || contains(personalDir, publicDir))
-    throw new AppError(
-      "INVALID_DOWNLOAD_DIRECTORY",
-      "公共目录与个人目录必须独立，不能相同或互相包含",
-    );
+function assertSeparate(settings: Settings) {
+  const { comics, books } = settings;
+  const directories = [comics.publicDir, comics.personalDir, books.publicDir, books.personalDir];
+  if (
+    directories.some((directory, index) =>
+      directories.some((other, otherIndex) => index !== otherIndex && contains(directory, other)),
+    )
+  ) {
+    throw new AppError("INVALID_DOWNLOAD_DIRECTORY", "四个下载目录必须独立，不能相同或互相包含");
+  }
+}
+
+function mapDirectories(settings: Settings, map: (directory: string) => string): Settings {
+  const update = (library: Settings[Library]) => ({
+    ...library,
+    publicDir: map(library.publicDir),
+    personalDir: map(library.personalDir),
+  });
+  return { comics: update(settings.comics), books: update(settings.books) };
 }
 
 export class DownloadDirectory {
@@ -38,13 +54,16 @@ export class DownloadDirectory {
   ) {}
 
   settings(): Settings {
-    const saved = this.storage.getSetting<Settings>("downloadDestinations");
+    const saved = this.storage.getSetting<Settings>("downloadLibraries");
     if (saved) return saved;
-    const publicDir = this.storage.getSetting<string>("downloadDir") ?? this.fallback;
+    const defaults = (library: Library) => ({
+      publicDir: path.join(this.fallback, library),
+      personalDir: path.join(`${this.fallback}-personal`, library),
+      defaultDestination: "public" as const,
+    });
     return {
-      publicDir,
-      personalDir: path.join(path.dirname(publicDir), `${path.basename(publicDir)}-personal`),
-      defaultDestination: "public",
+      comics: defaults("comics"),
+      books: defaults("books"),
     };
   }
 
@@ -61,32 +80,20 @@ export class DownloadDirectory {
     }
   }
 
-  private validate(settings: Settings): Settings {
-    const publicDir = this.directory(settings.publicDir);
-    const personalDir = this.directory(settings.personalDir);
-    assertSeparate(publicDir, personalDir);
-    return { publicDir, personalDir, defaultDestination: settings.defaultDestination };
-  }
-
-  resolve(value?: string, destination?: Destination) {
+  resolve(library: Library, value?: string, destination?: Destination) {
     // 已创建任务使用固定路径，不能重新根据当前设置选择目的地。
     if (value) return this.directory(value);
-    const settings = this.settings();
-    const selected = destination ?? settings.defaultDestination;
+    const settings = mapDirectories(this.settings(), canonical);
+    assertSeparate(settings);
+    const { publicDir, personalDir, defaultDestination } = settings[library];
+    const selected = destination ?? defaultDestination;
     if (selected !== "public" && selected !== "personal")
       throw new AppError("INVALID_DOWNLOAD_DESTINATION", "请选择公共或个人目的地");
-    const publicDir =
-      selected === "public" ? this.directory(settings.publicDir) : canonical(settings.publicDir);
-    const personalDir =
-      selected === "personal"
-        ? this.directory(settings.personalDir)
-        : canonical(settings.personalDir);
-    assertSeparate(publicDir, personalDir);
-    return selected === "personal" ? personalDir : publicDir;
+    return this.directory(selected === "personal" ? personalDir : publicDir);
   }
 
-  classify(value: string): Destination {
-    const settings = this.settings();
+  classify(library: Library, value: string): Destination {
+    const settings = this.settings()[library];
     // 只读识别历史任务，不创建目录或检查写权限。
     const directory = canonical(value);
     const publicMatch = contains(canonical(settings.publicDir), directory);
@@ -96,8 +103,10 @@ export class DownloadDirectory {
   }
 
   save(value: Settings) {
-    const settings = this.validate(value);
-    this.storage.setSetting("downloadDestinations", settings);
+    assertSeparate(mapDirectories(value, canonical));
+    const settings = mapDirectories(value, (directory) => this.directory(directory));
+    assertSeparate(settings);
+    this.storage.setSetting("downloadLibraries", settings);
     return settings;
   }
 }

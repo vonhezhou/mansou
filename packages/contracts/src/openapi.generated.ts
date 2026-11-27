@@ -2539,7 +2539,7 @@ export const openApiDocument = {
         required: ["images"],
       },
       DownloadDestination: { type: "string", enum: ["public", "personal"] },
-      DownloadSettings: {
+      DownloadLibrarySettings: {
         type: "object",
         additionalProperties: false,
         required: ["publicDir", "personalDir", "defaultDestination"],
@@ -2547,6 +2547,15 @@ export const openApiDocument = {
           publicDir: { type: "string", minLength: 1, maxLength: 4096 },
           personalDir: { type: "string", minLength: 1, maxLength: 4096 },
           defaultDestination: { $ref: "#/components/schemas/DownloadDestination" },
+        },
+      },
+      DownloadSettings: {
+        type: "object",
+        additionalProperties: false,
+        required: ["comics", "books"],
+        properties: {
+          comics: { $ref: "#/components/schemas/DownloadLibrarySettings" },
+          books: { $ref: "#/components/schemas/DownloadLibrarySettings" },
         },
       },
       CreateDownloadRequest: {

@@ -307,6 +307,7 @@ export function NovelDetailsDialog(props: Props) {
           </div>
         )}
         <DownloadDestinationField
+          library="books"
           value={destination}
           onChange={setDestination}
           disabled={props.downloading}

@@ -2,6 +2,14 @@ import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import type { RouteContext } from "./types.js";
 
+const librarySettings = z
+  .object({
+    publicDir: z.string().trim().min(1).max(4096),
+    personalDir: z.string().trim().min(1).max(4096),
+    defaultDestination: z.enum(["public", "personal"]),
+  })
+  .strict();
+
 export async function registerSettingRoutes(
   app: FastifyInstance,
   context: Pick<RouteContext, "imageProxy" | "downloadDirectory">,
@@ -10,9 +18,8 @@ export async function registerSettingRoutes(
   app.put("/settings/downloads", async (request) => {
     const body = z
       .object({
-        publicDir: z.string().trim().min(1).max(4096),
-        personalDir: z.string().trim().min(1).max(4096),
-        defaultDestination: z.enum(["public", "personal"]),
+        comics: librarySettings,
+        books: librarySettings,
       })
       .strict()
       .parse(request.body);
