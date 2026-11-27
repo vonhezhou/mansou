@@ -67,3 +67,31 @@ describe("worker plugin isolation", () => {
     }
   });
 });
+
+it("超时退出的漫画 Worker 在下一次调用时重建，不需人工重载源", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "mansou-worker-recovery-"));
+  const file = path.join(dir, "recovery.js");
+  await writeFile(
+    file,
+    `class Recovery extends ComicSource {
+    key = "recovery"; name = "恢复测试";
+    search = { load: async (keyword) => {
+      if (keyword === "hang") await new Promise(() => {});
+      return { comics: [] };
+    }};
+  }`,
+  );
+  const { readConfig } = await import("../src/config/config.js");
+  const runtime = new SourceRuntime(undefined, { ...readConfig(), pluginCallTimeoutMs: 1000 });
+  try {
+    await runtime.loadScript(file);
+    await expect(runtime.search("recovery", "hang")).rejects.toMatchObject({
+      code: "PLUGIN_TIMEOUT",
+    });
+    expect(runtime.diagnostics().workers[0]).toMatchObject({ status: "crashed" });
+    await expect(runtime.search("recovery", "ok")).resolves.toEqual({ comics: [] });
+    expect(runtime.diagnostics().workers[0]).toMatchObject({ status: "running" });
+  } finally {
+    await runtime.close();
+  }
+});

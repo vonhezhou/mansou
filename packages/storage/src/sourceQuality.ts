@@ -4,6 +4,46 @@ import type Database from "better-sqlite3";
 export class SourceQualityStorage {
   constructor(private readonly db: Database.Database) {}
 
+  transaction<T>(work: () => T): T {
+    return this.db.transaction(work).immediate();
+  }
+
+  acquire(
+    kind: string,
+    key: string,
+    token: string,
+    automatic: boolean,
+    now: number,
+    expires: number,
+  ) {
+    this.db.prepare("delete from source_search_leases where expires_at <= ?").run(now);
+    return (
+      this.db
+        .prepare(
+          `insert or ignore into source_search_leases
+      (kind, source_key, token, automatic, expires_at) values (?, ?, ?, ?, ?)`,
+        )
+        .run(kind, key, token, Number(automatic), expires).changes === 1
+    );
+  }
+
+  owns(kind: string, key: string, token: string, now: number) {
+    return Boolean(
+      this.db
+        .prepare(
+          `select 1 from source_search_leases
+      where kind = ? and source_key = ? and token = ? and expires_at > ?`,
+        )
+        .get(kind, key, token, now),
+    );
+  }
+
+  release(kind: string, key: string, token: string) {
+    this.db
+      .prepare("delete from source_search_leases where kind = ? and source_key = ? and token = ?")
+      .run(kind, key, token);
+  }
+
   get<T>(kind: string, key: string): T | undefined {
     const row = this.db
       .prepare("select value_json from source_quality where kind = ? and source_key = ?")

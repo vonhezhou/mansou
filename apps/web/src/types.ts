@@ -28,6 +28,8 @@ export type AggregatedSearchItem = {
   sourceName: string;
   cancelled?: boolean;
   skipped?: boolean;
+  reason?: "isolated" | "recovering" | "busy";
+  probe?: boolean;
   cooldownUntil?: string;
   result?: SearchResult;
   error?: string;

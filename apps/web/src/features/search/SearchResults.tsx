@@ -113,6 +113,11 @@ export function SearchResults(props: SearchResultsProps) {
           label={`正在搜索 ${props.pendingSourceKeys!.length} 个源，已完成 ${executingSources - props.pendingSourceKeys!.length}/${executingSources} 个源…`}
         />
       )}
+      {props.aggregatedResults.some((source) => source.probe) && (
+        <p className="muted">
+          本次包含一次到期恢复探测；成功后进入恢复观察，尚未直接恢复普通搜索。
+        </p>
+      )}
       {props.searchError && (
         <div className="alert" role="alert">
           <p>搜索未完成：{props.searchError}</p>
@@ -125,13 +130,15 @@ export function SearchResults(props: SearchResultsProps) {
       )}
       {skippedSources.length > 0 && (
         <details className="search-source-errors">
-          <summary>已跳过 {skippedSources.length} 个冷却中的源</summary>
+          <summary>已跳过 {skippedSources.length} 个隔离或暂不可执行的源</summary>
           <p>勾选“包含隔离源重试”后重新搜索可立即试搜。</p>
           <ul>
             {skippedSources.map((source) => (
               <li key={source.sourceKey}>
-                {source.sourceName} · 冷却至{" "}
-                {new Date(source.cooldownUntil!).toLocaleString("zh-CN")}
+                {source.sourceName} · 下次允许探测：{" "}
+                {source.cooldownUntil
+                  ? new Date(source.cooldownUntil).toLocaleString("zh-CN")
+                  : "等待执行额度"}
               </li>
             ))}
           </ul>

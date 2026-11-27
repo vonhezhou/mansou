@@ -80,7 +80,9 @@ export class SourceError extends Error {
 export interface SourceOutcome {
   sourceId: string;
   sourceName: string;
-  status: "ok" | "error";
+  status: "ok" | "error" | "skipped";
+  probe?: boolean;
+  skipReason?: "busy" | "isolated";
   elapsedMs: number;
   books: SearchBook[];
   error?: { code: ErrorCode; message: string };

@@ -649,7 +649,7 @@ export const openApiDocument = {
     "/api/v1/search/plan": {
       post: {
         operationId: "planComicSearch",
-        summary: "按本地质量与浏览器偏好排列漫画搜索队列",
+        summary: "按质量排序，追加最多一个到期探测；执行时重新原子校验额度",
         requestBody: {
           required: true,
           content: {
@@ -713,7 +713,14 @@ export const openApiDocument = {
       get: {
         operationId: "searchSource",
         tags: ["search"],
+        description:
+          "普通调用默认遵守隔离门禁。probe 仅允许到期源的一页受控探测；manual 为用户显式重试，仍受启停、互斥和上游限流约束。门禁或占用冲突返回 409，不计源失败。",
         parameters: [
+          {
+            name: "intent",
+            in: "query",
+            schema: { type: "string", enum: ["normal", "probe", "manual"], default: "normal" },
+          },
           { name: "sourceKey", in: "path", required: true, schema: { type: "string" } },
           { name: "keyword", in: "query", required: true, schema: { type: "string" } },
           { name: "page", in: "query", required: false, schema: { type: "string" } },
@@ -2299,9 +2306,16 @@ export const openApiDocument = {
           score: { type: "integer", minimum: 0, maximum: 100 },
           state: {
             type: "string",
-            enum: ["observing", "normal", "preferred", "degraded", "isolated"],
+            enum: ["observing", "normal", "preferred", "degraded", "isolated", "recovering"],
           },
-          cooldownUntil: { type: "string", format: "date-time" },
+          cooldownUntil: {
+            type: "string",
+            format: "date-time",
+            description: "下次允许探测的时间，到期不代表恢复普通搜索",
+          },
+          cooldownLevel: { type: "integer", minimum: 0 },
+          lastProbeAt: { type: "string", format: "date-time" },
+          lastProbeResult: { type: "string", enum: ["success", "failure"] },
           checkedAt: { type: "string", format: "date-time" },
           operations: {
             type: "array",
@@ -2327,7 +2341,7 @@ export const openApiDocument = {
                 score: { type: "integer" },
                 state: {
                   type: "string",
-                  enum: ["observing", "normal", "preferred", "degraded", "isolated"],
+                  enum: ["observing", "normal", "preferred", "degraded", "isolated", "recovering"],
                 },
                 successCount: { type: "integer" },
                 failureCount: { type: "integer" },
@@ -2343,6 +2357,9 @@ export const openApiDocument = {
                   enum: ["timeout", "network", "limited", "restricted", "parse", "source"],
                 },
                 cooldownUntil: { type: "string", format: "date-time" },
+                cooldownLevel: { type: "integer", minimum: 0 },
+                lastProbeAt: { type: "string", format: "date-time" },
+                lastProbeResult: { type: "string", enum: ["success", "failure"] },
               },
             },
           },
@@ -2354,6 +2371,7 @@ export const openApiDocument = {
         properties: {
           sourceKey: { type: "string" },
           sourceName: { type: "string" },
+          reason: { type: "string", enum: ["isolated", "recovering", "busy"] },
           cooldownUntil: { type: "string", format: "date-time" },
         },
       },
@@ -2369,6 +2387,7 @@ export const openApiDocument = {
               properties: {
                 sourceKey: { type: "string" },
                 groupKey: { type: "string" },
+                intent: { type: "string", enum: ["normal", "probe", "manual"] },
                 quality: { $ref: "#/components/schemas/SourceQuality" },
               },
             },
@@ -2588,6 +2607,8 @@ export const openApiDocument = {
         type: "object",
         properties: {
           skipped: { type: "boolean" },
+          reason: { type: "string", enum: ["isolated", "recovering", "busy"] },
+          probe: { type: "boolean" },
           cooldownUntil: { type: "string", format: "date-time" },
           sourceKey: { type: "string" },
           sourceName: { type: "string" },
@@ -3130,7 +3151,9 @@ export const openApiDocument = {
         properties: {
           sourceId: { type: "string" },
           sourceName: { type: "string" },
-          status: { type: "string", enum: ["ok", "error"] },
+          status: { type: "string", enum: ["ok", "error", "skipped"] },
+          probe: { type: "boolean" },
+          skipReason: { type: "string", enum: ["busy", "isolated"] },
           elapsedMs: { type: "number" },
           books: { type: "array", items: { $ref: "#/components/schemas/NovelBook" } },
           error: {

@@ -131,10 +131,12 @@ export class SourceService implements SourceRegistry {
     return this.mutate(async () => {
       if (key === ZLIBRARY_KEY && this.native) {
         this.native.setEnabled(enabled);
+        this.quality?.setEnabled("comic", key, enabled);
         return this.nativeMetadata()!;
       }
       const source = this.storage.getSource(key);
       if (!source) return null;
+      this.quality?.setEnabled("comic", key, enabled);
       if (enabled) {
         if (!this.manager.list().some((loaded) => loaded.key === key)) {
           const scripts = await this.repository.listInstalledScripts();
@@ -180,6 +182,7 @@ export class SourceService implements SourceRegistry {
         throw new AppError("DOWNLOAD_BUSY", "请先暂停或取消该源的下载任务，再卸载");
       await this.repository.removeScript(source.script_path);
       await this.manager.unload(key);
+      this.quality?.delete("comic", key);
       this.storage.deleteSource(key);
       return { ok: true };
     });

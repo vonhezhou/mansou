@@ -150,3 +150,13 @@ export interface SourceRegistry {
   get(sourceKey: string): SourceProvider;
   list(): SourceMetadata[];
 }
+
+/** Retry-After 支持秒数和 HTTP 日期；无效或已过期的值不产生等待。 */
+export function retryAfterDeadline(value: string | null, now = Date.now()): number | undefined {
+  if (!value?.trim()) return undefined;
+  const text = value.trim();
+  const deadline = /^\d+$/.test(text) ? now + Number(text) * 1000 : Date.parse(text);
+  return Number.isSafeInteger(deadline) && deadline > now && deadline <= 8_640_000_000_000_000
+    ? deadline
+    : undefined;
+}

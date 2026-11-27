@@ -963,7 +963,11 @@ it("预览目录在过期、规则更新和退出登录后重取，显式刷新�
   expect(env.calls).toContain("/toc");
   clock.mockRestore();
   env.calls.length = 0;
-  env.sources.import({ ...raw, bookSourceName: "更新后的规则" });
+  env.sources.import({ ...raw, bookSourceName: "仅修改展示名称" });
+  await env.sources.preview(sourceId, book.bookUrl, chapterUrl);
+  expect(env.calls).not.toContain("/toc");
+  env.calls.length = 0;
+  env.sources.import({ ...raw, bookSourceName: "更新后的规则", header: '{"x-rule-version":"2"}' });
   await env.sources.preview(sourceId, book.bookUrl, chapterUrl);
   expect(env.calls).toContain("/toc");
   env.calls.length = 0;

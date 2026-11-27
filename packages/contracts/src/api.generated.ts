@@ -427,7 +427,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** 按本地质量与浏览器偏好排列漫画搜索队列 */
+    /** 按质量排序，追加最多一个到期探测；执行时重新原子校验额度 */
     post: operations["planComicSearch"];
     delete?: never;
     options?: never;
@@ -458,6 +458,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /** @description 普通调用默认遵守隔离门禁。probe 仅允许到期源的一页受控探测；manual 为用户显式重试，仍受启停、互斥和上游限流约束。门禁或占用冲突返回 409，不计源失败。 */
     get: operations["searchSource"];
     put?: never;
     post?: never;
@@ -1510,9 +1511,17 @@ export interface components {
     SourceQuality: {
       score: number;
       /** @enum {string} */
-      state: "observing" | "normal" | "preferred" | "degraded" | "isolated";
-      /** Format: date-time */
+      state: "observing" | "normal" | "preferred" | "degraded" | "isolated" | "recovering";
+      /**
+       * Format: date-time
+       * @description 下次允许探测的时间，到期不代表恢复普通搜索
+       */
       cooldownUntil?: string;
+      cooldownLevel?: number;
+      /** Format: date-time */
+      lastProbeAt?: string;
+      /** @enum {string} */
+      lastProbeResult?: "success" | "failure";
       /** Format: date-time */
       checkedAt: string;
       operations: {
@@ -1520,7 +1529,7 @@ export interface components {
         operation: "search" | "details" | "catalog" | "content" | "download";
         score: number;
         /** @enum {string} */
-        state: "observing" | "normal" | "preferred" | "degraded" | "isolated";
+        state: "observing" | "normal" | "preferred" | "degraded" | "isolated" | "recovering";
         successCount: number;
         failureCount: number;
         nonemptyCount: number;
@@ -1536,11 +1545,18 @@ export interface components {
         lastError?: "timeout" | "network" | "limited" | "restricted" | "parse" | "source";
         /** Format: date-time */
         cooldownUntil?: string;
+        cooldownLevel?: number;
+        /** Format: date-time */
+        lastProbeAt?: string;
+        /** @enum {string} */
+        lastProbeResult?: "success" | "failure";
       }[];
     };
     SearchSkippedSource: {
       sourceKey: string;
       sourceName?: string;
+      /** @enum {string} */
+      reason?: "isolated" | "recovering" | "busy";
       /** Format: date-time */
       cooldownUntil: string;
     };
@@ -1548,6 +1564,8 @@ export interface components {
       sources: {
         sourceKey: string;
         groupKey: string;
+        /** @enum {string} */
+        intent?: "normal" | "probe" | "manual";
         quality: components["schemas"]["SourceQuality"];
       }[];
       skipped: components["schemas"]["SearchSkippedSource"][];
@@ -1693,6 +1711,9 @@ export interface components {
     /** @description 每个源的首批结果、失败或冷却跳过记录。存在失败不等于整体请求失败；继续翻页使用单源搜索接口。 */
     AggregatedSearchItem: {
       skipped?: boolean;
+      /** @enum {string} */
+      reason?: "isolated" | "recovering" | "busy";
+      probe?: boolean;
       /** Format: date-time */
       cooldownUntil?: string;
       sourceKey: string;
@@ -2002,7 +2023,10 @@ export interface components {
       sourceId: string;
       sourceName: string;
       /** @enum {string} */
-      status: "ok" | "error";
+      status: "ok" | "error" | "skipped";
+      probe?: boolean;
+      /** @enum {string} */
+      skipReason?: "busy" | "isolated";
       elapsedMs: number;
       books: components["schemas"]["NovelBook"][];
       error?: {
@@ -3046,6 +3070,7 @@ export interface operations {
   searchSource: {
     parameters: {
       query: {
+        intent?: "normal" | "probe" | "manual";
         keyword: string;
         page?: string;
         next?: string;

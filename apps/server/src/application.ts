@@ -51,6 +51,7 @@ export function createApplication(
     http.fetch,
     novelEngine.sessions,
     () => storage.getSetting<{ domain: string }>(ZLIBRARY_KEY)?.domain ?? "https://zlib.bz",
+    (value) => quality.rateLimited(value),
   );
   const zlibraryProvider = new ZlibraryProvider(zlibrary, storage, http.fetch, quality);
   const comicOperations: Record<string, QualityOperation> = {
@@ -62,13 +63,14 @@ export function createApplication(
   const sources = new SourceService(
     new PluginManager(config, {
       loaded: (key, version) => quality.register("comic", key, version),
-      completed: (key, version, operation, elapsedMs, result, errorCode) => {
+      completed: (key, version, operation, elapsedMs, result, errorCode, retryAfterUntil) => {
         const tracked = comicOperations[operation];
         if (!tracked) return;
         quality.record("comic", key, version, {
           operation: tracked,
           elapsedMs,
           errorCode,
+          retryAfterUntil,
           nonempty:
             operation === "search" &&
             Boolean((result as { comics?: unknown[] } | undefined)?.comics?.length),
@@ -80,7 +82,11 @@ export function createApplication(
     quality,
     zlibraryProvider,
   );
-  const search = new SearchService(sources, quality);
+  const search = new SearchService(
+    sources,
+    quality,
+    config.pluginCallTimeoutMs + config.requestTimeoutMs + 2000,
+  );
   const imageProxy = new ImageProxyService(
     sources,
     new ImageCache(paths.imageCache, config.imageCacheMaxBytes),
@@ -156,6 +162,7 @@ export function createApplication(
     },
     close() {
       return (closing ??= (async () => {
+        quality.close();
         zlibrary.close();
         await initialization?.catch(() => undefined);
         try {
@@ -168,6 +175,7 @@ export function createApplication(
             try {
               await http.close();
             } finally {
+              await quality.drain();
               storage.close();
             }
           }

@@ -292,7 +292,12 @@ export function NovelSourceList({ state, busy, run, onChange, onEdit }: Props) {
                 下载 <b>{source.downloadSupported ? "支持" : "不支持"}</b>
               </span>
             </div>
-            <SourceQualityStatus kind="novel" sourceKey={source.id} quality={source.quality} />
+            <SourceQualityStatus
+              kind="novel"
+              sourceKey={source.id}
+              quality={source.quality}
+              enabled={source.enabled}
+            />
             <div className="source-actions">
               <button
                 className="secondary-button"

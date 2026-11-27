@@ -22,11 +22,14 @@ type QualityObserver = {
     elapsedMs: number,
     result?: unknown,
     errorCode?: string,
+    retryAfterUntil?: number,
   ): void;
 };
 
 type Entry = {
   filePath: string;
+  identity?: { sourceKey: string; originalSourceKey: string };
+  restarting?: Promise<void>;
   executor: Executor;
   provider: SourceProvider;
   active: number;
@@ -66,6 +69,7 @@ export class PluginManager implements SourceRegistry {
     const previous = this.entries.get(key);
     const entry: Entry = {
       filePath,
+      identity,
       executor,
       provider: undefined as unknown as SourceProvider,
       active: 0,
@@ -151,7 +155,33 @@ export class PluginManager implements SourceRegistry {
     const started = performance.now();
     let value: unknown;
     let errorCode: string | undefined;
+    let retryAfterUntil: number | undefined;
     try {
+      // 超时会终止 Worker；下一次获准执行时重建，才能真正检查站点是否恢复。
+      if (entry.executor.diagnostics().status === "crashed") {
+        entry.restarting ??= (async () => {
+          const version = createHash("sha256")
+            .update(await readFile(entry.filePath))
+            .digest("hex");
+          const executor = await WorkerExecutor.load(entry.filePath, {
+            ...this.options,
+            ...entry.identity,
+          });
+          if (entry.closed || executor.metadata.key !== entry.executor.metadata.key) {
+            await executor.close();
+            throw new PluginRuntimeError("SOURCE_NOT_LOADED", "源已停用或身份已变化");
+          }
+          const previous = entry.executor;
+          entry.executor = executor;
+          entry.version = version;
+          this.quality?.loaded(executor.metadata.key, version);
+          await previous.close();
+        })().finally(() => {
+          entry.restarting = undefined;
+        });
+        await entry.restarting;
+      }
+      if (entry.closed) throw new PluginRuntimeError("SOURCE_NOT_LOADED", "Source closed");
       const result = await entry.executor.call(operation, args);
       value = result;
       if (!entry.closed) entry.health.record(operation);
@@ -160,6 +190,7 @@ export class PluginManager implements SourceRegistry {
       this.record(entry.executor.metadata.key, operation, error);
       const classified = classifyPluginError(error, entry.executor.metadata.key, operation);
       errorCode = classified.code;
+      retryAfterUntil = classified.retryAfterUntil;
       if (!entry.closed) entry.health.record(operation, classified.code);
       throw classified;
     } finally {
@@ -174,6 +205,7 @@ export class PluginManager implements SourceRegistry {
           performance.now() - started,
           value,
           errorCode,
+          retryAfterUntil,
         );
     }
   }

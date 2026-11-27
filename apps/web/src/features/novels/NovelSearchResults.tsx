@@ -173,17 +173,23 @@ export const NovelSearchResults = memo(function NovelSearchResults({
       )}
       {Boolean(result?.skippedSources?.length) && (
         <details className="search-source-errors">
-          <summary>已跳过 {result!.skippedSources.length} 个冷却中的源</summary>
+          <summary>已跳过 {result!.skippedSources.length} 个隔离中的源</summary>
           <p>勾选“包含隔离源重试”后重新搜索可立即试搜。</p>
           <ul>
             {result!.skippedSources.map((source) => (
               <li key={source.sourceKey}>
-                {source.sourceName ?? source.sourceKey} · 冷却至{" "}
+                {source.sourceName ?? source.sourceKey} · 下次允许探测：{" "}
                 {new Date(source.cooldownUntil).toLocaleString("zh-CN")}
               </li>
             ))}
           </ul>
         </details>
+      )}
+      {result?.sources.some((source) => source.probe) && (
+        <p className="muted">本次包含一次到期恢复探测；成功后仍需再次验证才恢复普通搜索。</p>
+      )}
+      {result?.sources.some((source) => source.status === "skipped") && (
+        <p role="status">部分已安排源因并发占用或隔离门禁跳过，未计为源失败。</p>
       )}
       {failed.length > 0 && (
         <details className="search-source-errors">

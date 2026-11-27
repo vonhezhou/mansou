@@ -47,6 +47,7 @@ export async function registerSearchRoutes(
         page: z.string().optional(),
         next: z.string().optional(),
         options: z.string().optional(),
+        intent: z.enum(["normal", "probe", "manual"]).default("normal"),
       })
       .parse(request.query);
     const controller = new AbortController();
@@ -61,6 +62,7 @@ export async function registerSearchRoutes(
         query.next ?? query.page,
         query.options ? JSON.parse(query.options) : undefined,
         controller.signal,
+        query.intent,
       );
     } finally {
       reply.raw.off("close", cancel);

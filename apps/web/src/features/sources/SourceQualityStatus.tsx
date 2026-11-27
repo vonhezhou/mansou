@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { mansouApi } from "../../api/mansou.js";
+import { novelApi } from "../../api/novels.js";
+import { useEffect, useRef, useState } from "react";
 import type { components } from "@mansou/contracts";
 import { isSourcePreferred, preferSource } from "../../lib/sourceInterest.js";
 
@@ -8,7 +10,8 @@ const labels = {
   normal: "正常",
   preferred: "优先",
   degraded: "已降级",
-  isolated: "冷却中",
+  isolated: "隔离中",
+  recovering: "恢复观察",
 };
 const operations = {
   search: "搜索",
@@ -29,29 +32,139 @@ export function SourceQualityStatus({
   quality,
   kind,
   sourceKey,
+  enabled = true,
 }: {
   quality?: Quality;
   kind: "comic" | "novel";
   sourceKey: string;
+  enabled?: boolean;
 }) {
+  const [currentQuality, setCurrentQuality] = useState(quality);
+  const [keyword, setKeyword] = useState("");
+  const [retryMessage, setRetryMessage] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const retryController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setCurrentQuality(quality);
+  }, [quality]);
+  useEffect(
+    () => () => {
+      retryController.current?.abort();
+    },
+    [kind, sourceKey],
+  );
+  useEffect(() => {
+    if (!enabled) retryController.current?.abort();
+  }, [enabled]);
+  async function retry() {
+    if (!keyword.trim() || retryController.current || !enabled) return;
+    const controller = new AbortController();
+    retryController.current = controller;
+    setRetrying(true);
+    setRetryMessage("");
+    let failure: string | undefined;
+    try {
+      if (kind === "comic") {
+        await mansouApi.search(sourceKey, keyword.trim(), { page: 1 }, controller.signal, "manual");
+      } else {
+        await novelApi.search(
+          keyword.trim(),
+          1,
+          (result) => {
+            const source = result.sources.find((item) => item.sourceId === sourceKey);
+            if (source?.status === "error") throw new Error(source.error?.message ?? "试搜失败");
+            if (source?.status === "skipped")
+              throw new Error("暂时无法执行，请等待上游限流或恢复验证间隔结束");
+          },
+          controller.signal,
+          true,
+          [sourceKey],
+        );
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    try {
+      if (!controller.signal.aborted) {
+        const refreshed =
+          kind === "comic"
+            ? (await mansouApi.listSourceMetadata(controller.signal)).find(
+                (source) => source.key === sourceKey,
+              )?.quality
+            : (await novelApi.state(controller.signal)).sources.find(
+                (source) => source.id === sourceKey,
+              )?.quality;
+        if (!controller.signal.aborted) {
+          setCurrentQuality(refreshed);
+          setRetryMessage(
+            failure ??
+              (refreshed?.state === "recovering"
+                ? "试搜成功，已进入恢复观察；至少五分钟后再次成功才恢复。"
+                : "试搜成功。"),
+          );
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        setRetryMessage(failure ?? "试搜已完成，状态刷新失败，请刷新源列表查看。");
+    } finally {
+      if (retryController.current === controller) {
+        retryController.current = null;
+        setRetrying(false);
+      }
+    }
+  }
   const [preferred, setPreferred] = useState(() => isSourcePreferred(kind, sourceKey));
   return (
     <details className="source-health">
       <summary>
-        搜索质量 · {labels[quality?.state ?? "observing"]} · {quality?.score ?? 50} 分
+        搜索质量 · {labels[currentQuality?.state ?? "observing"]} · {currentQuality?.score ?? 50} 分
       </summary>
       <div className="source-health-evidence">
         <p className="muted">
-          最近 7 天按小时汇总，近期记录权重更高。低样本先观察，冷却期满后恢复试搜。
+          最近 7
+          天按小时汇总。持续失败长期隔离，以最长七天间隔按需探测；空闲时不请求，到期不代表恢复搜索。
         </p>
-        {quality?.cooldownUntil && (
+        {currentQuality?.cooldownUntil && (
           <p>
-            冷却至 {new Date(quality.cooldownUntil).toLocaleString("zh-CN")}
-            ，可在搜索中勾选“包含隔离源重试”。
+            下次允许探测：{new Date(currentQuality.cooldownUntil).toLocaleString("zh-CN")}
+            。退避等级 {currentQuality?.cooldownLevel ?? 0}，探测成功后仍需再次验证。
           </p>
         )}
-        {!quality?.operations.length && <p>暂无有效调用记录，使用后自动积累。</p>}
-        {quality?.operations.map((item) => (
+        {currentQuality?.lastProbeAt && (
+          <p>
+            上次探测：{new Date(currentQuality.lastProbeAt).toLocaleString("zh-CN")} ·{" "}
+            {currentQuality.lastProbeResult === "success"
+              ? "成功"
+              : currentQuality.lastProbeResult === "failure"
+                ? "失败"
+                : "已启动，暂无有效结果"}
+          </p>
+        )}
+        {!enabled && <p>人工停用，不自动探测。</p>}
+        {enabled && (
+          <div>
+            <label>
+              试搜关键词
+              <input
+                value={keyword}
+                maxLength={100}
+                onChange={(event) => setKeyword(event.target.value)}
+                placeholder="输入书名或作者"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={retrying || !keyword.trim()}
+              onClick={() => void retry()}
+            >
+              {retrying ? "正在试搜…" : "立即重试"}
+            </button>
+            {retryMessage && <p role="status">{retryMessage}</p>}
+          </div>
+        )}
+        {!currentQuality?.operations.length && <p>暂无有效调用记录，使用后自动积累。</p>}
+        {currentQuality?.operations.map((item) => (
           <div className="source-health-operation" key={item.operation}>
             <strong>
               {operations[item.operation]} · {labels[item.state]} · {item.score} 分
@@ -85,8 +198,10 @@ export function SourceQualityStatus({
           />
           本浏览器优先
         </label>
-        {quality && (
-          <p className="muted">评估时间 {new Date(quality.checkedAt).toLocaleString("zh-CN")}</p>
+        {currentQuality && (
+          <p className="muted">
+            评估时间 {new Date(currentQuality.checkedAt).toLocaleString("zh-CN")}
+          </p>
         )}
       </div>
     </details>

@@ -688,7 +688,7 @@ paths:
   /api/v1/search/plan:
     post:
       operationId: planComicSearch
-      summary: 按本地质量与浏览器偏好排列漫画搜索队列
+      summary: 按质量排序，追加最多一个到期探测；执行时重新原子校验额度
       requestBody:
         required: true
         content:
@@ -747,7 +747,11 @@ paths:
       operationId: searchSource
       tags:
         - search
+      description: 普通调用默认遵守隔离门禁。probe 仅允许到期源的一页受控探测；manual 为用户显式重试，仍受启停、互斥和上游限流约束。门禁或占用冲突返回 409，不计源失败。
       parameters:
+        - name: intent
+          in: query
+          schema: { type: string, enum: [normal, probe, manual], default: normal }
         - name: sourceKey
           in: path
           required: true
@@ -2664,8 +2668,17 @@ components:
       required: [score, state, checkedAt, operations]
       properties:
         score: { type: integer, minimum: 0, maximum: 100 }
-        state: { type: string, enum: [observing, normal, preferred, degraded, isolated] }
-        cooldownUntil: { type: string, format: date-time }
+        state:
+          { type: string, enum: [observing, normal, preferred, degraded, isolated, recovering] }
+        cooldownUntil:
+          {
+            type: string,
+            format: date-time,
+            description: 下次允许探测的时间，到期不代表恢复普通搜索,
+          }
+        cooldownLevel: { type: integer, minimum: 0 }
+        lastProbeAt: { type: string, format: date-time }
+        lastProbeResult: { type: string, enum: [success, failure] }
         checkedAt: { type: string, format: date-time }
         operations:
           type: array
@@ -2687,7 +2700,11 @@ components:
             properties:
               operation: { type: string, enum: [search, details, catalog, content, download] }
               score: { type: integer }
-              state: { type: string, enum: [observing, normal, preferred, degraded, isolated] }
+              state:
+                {
+                  type: string,
+                  enum: [observing, normal, preferred, degraded, isolated, recovering],
+                }
               successCount: { type: integer }
               failureCount: { type: integer }
               nonemptyCount: { type: integer }
@@ -2700,12 +2717,16 @@ components:
               lastError:
                 { type: string, enum: [timeout, network, limited, restricted, parse, source] }
               cooldownUntil: { type: string, format: date-time }
+              cooldownLevel: { type: integer, minimum: 0 }
+              lastProbeAt: { type: string, format: date-time }
+              lastProbeResult: { type: string, enum: [success, failure] }
     SearchSkippedSource:
       type: object
       required: [sourceKey, cooldownUntil]
       properties:
         sourceKey: { type: string }
         sourceName: { type: string }
+        reason: { type: string, enum: [isolated, recovering, busy] }
         cooldownUntil: { type: string, format: date-time }
     SearchPlan:
       type: object
@@ -2719,6 +2740,7 @@ components:
             properties:
               sourceKey: { type: string }
               groupKey: { type: string }
+              intent: { type: string, enum: [normal, probe, manual] }
               quality: { $ref: "#/components/schemas/SourceQuality" }
         skipped:
           type: array
@@ -2994,6 +3016,8 @@ components:
       type: object
       properties:
         skipped: { type: boolean }
+        reason: { type: string, enum: [isolated, recovering, busy] }
+        probe: { type: boolean }
         cooldownUntil: { type: string, format: date-time }
         sourceKey:
           type: string
@@ -3682,6 +3706,9 @@ components:
           enum:
             - ok
             - error
+            - skipped
+        probe: { type: boolean }
+        skipReason: { type: string, enum: [busy, isolated] }
         elapsedMs:
           type: number
         books:

@@ -5,6 +5,7 @@ import {
 } from "../lib/sourceInterest.js";
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import type { Comic } from "@mansou/contracts";
+import { ApiError } from "../api/client.js";
 import { mansouApi } from "../api/mansou.js";
 import type { AggregatedSearchItem, Details, Source } from "../types.js";
 
@@ -207,7 +208,13 @@ export function useSearch(options: UseSearchOptions) {
       setSearchNext(null);
       setSearchMaxPage(undefined);
       setHasSearched(true);
-      const data = await mansouApi.search(query.sourceKey, query.keyword, { page: 1 }, signal);
+      const data = await mansouApi.search(
+        query.sourceKey,
+        query.keyword,
+        { page: 1 },
+        signal,
+        "manual",
+      );
       if (request !== searchRequest.current || signal.aborted) return;
       if (data.comics?.length)
         recordSourceInterest("comic", query.sourceKey, "exposure", String(interestSession.current));
@@ -243,6 +250,8 @@ export function useSearch(options: UseSearchOptions) {
       setSearchQuery(query);
       setAggregatedResults(
         [...scheduledKeys, ...plan.skipped.map((source) => source.sourceKey)].map((sourceKey) => ({
+          probe: plan.sources.find((source) => source.sourceKey === sourceKey)?.intent === "probe",
+          reason: plan.skipped.find((source) => source.sourceKey === sourceKey)?.reason,
           skipped: plan.skipped.some((source) => source.sourceKey === sourceKey),
           cooldownUntil: plan.skipped.find((source) => source.sourceKey === sourceKey)
             ?.cooldownUntil,
@@ -268,16 +277,33 @@ export function useSearch(options: UseSearchOptions) {
       const pending = [...groups.values()];
       async function worker() {
         while (pending.length && !signal.aborted) {
-          const group = pending.shift()!;
+          const firstNormal = pending.findIndex(
+            (group) =>
+              plan.sources.find((source) => source.sourceKey === group[0])?.intent !== "probe",
+          );
+          const group = pending.splice(Math.max(0, firstNormal), 1)[0];
           const sourceKey = group.shift()!;
-          let patch: Pick<AggregatedSearchItem, "result" | "error">;
+          let patch: Partial<AggregatedSearchItem>;
           try {
             patch = {
-              result: await mansouApi.search(sourceKey, query.keyword, { page: 1 }, signal),
+              result: await mansouApi.search(
+                sourceKey,
+                query.keyword,
+                { page: 1 },
+                signal,
+                plan.sources.find((source) => source.sourceKey === sourceKey)?.intent ?? "normal",
+              ),
             };
           } catch (error) {
             if (signal.aborted) return;
-            patch = { error: error instanceof Error ? error.message : String(error) };
+            patch =
+              error instanceof ApiError &&
+              ["SOURCE_ISOLATED", "SOURCE_PROBE_BUSY"].includes(error.code)
+                ? {
+                    skipped: true,
+                    reason: error.code === "SOURCE_PROBE_BUSY" ? "busy" : "isolated",
+                  }
+                : { error: error instanceof Error ? error.message : String(error) };
           }
           if (request !== searchRequest.current || signal.aborted) return;
           if (patch.result?.comics?.length)
@@ -310,6 +336,7 @@ export function useSearch(options: UseSearchOptions) {
         searchQuery.keyword,
         searchNext ? { next: searchNext } : { page: nextPage },
         signal,
+        "manual",
       );
       if (request !== searchRequest.current) return;
       startTransition(() => {

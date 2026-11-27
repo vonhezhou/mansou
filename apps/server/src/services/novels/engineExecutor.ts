@@ -1,8 +1,7 @@
 import { Worker } from "node:worker_threads";
-import { SourceError } from "@mansou/novel-engine";
+import { SourceError, sourceFingerprint } from "@mansou/novel-engine";
 import { NovelSessionStore } from "./sessionStore.js";
 import type { StorageDatabase } from "@mansou/storage";
-import { createHash } from "node:crypto";
 import type { SourceQualityService, QualityOperation } from "../sourceQuality.js";
 
 /** 将 HTML、选择器和正则处理放在线程中，超时或取消时可终止同步解析。网络仍使用应用代理。 */
@@ -37,7 +36,7 @@ export class NovelEngineExecutor {
     };
     const scope = sourceId ?? (operation === "search" ? (args[0] as any).id : raw.bookSourceUrl);
     const version = this.sessions.version(scope);
-    const fingerprint = createHash("sha256").update(JSON.stringify(raw)).digest("hex");
+    const fingerprint = sourceFingerprint(raw as import("@mansou/novel-engine").BookSource);
     const work = this.run<T>(
       operation,
       args,
@@ -258,6 +257,7 @@ export class NovelEngineExecutor {
           signal: requestSignal,
         });
         this.sessions.check(scope, version);
+        if (response.status === 429) this.quality?.rateLimited(response.headers.get("retry-after"));
         if (useCookies)
           this.sessions.receive(scope, version, current, response.headers.getSetCookie());
         const location = response.headers.get("location");

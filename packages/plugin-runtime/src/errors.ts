@@ -31,6 +31,7 @@ export class PluginRuntimeError extends Error {
     public readonly sourceKey?: string,
     public readonly operation?: string,
     public readonly cause?: unknown,
+    public readonly retryAfterUntil?: number,
   ) {
     super(message);
     this.name = "PluginRuntimeError";

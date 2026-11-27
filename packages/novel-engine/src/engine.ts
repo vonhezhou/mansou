@@ -90,6 +90,7 @@ export interface SearchOptions extends RuntimeOptions {
   timeoutMs: number;
   concurrency: number;
   sourceGroup?: (source: RegisteredSource) => string;
+  deferSource?: (source: RegisteredSource) => boolean;
   signal?: AbortSignal;
   fetcher?: typeof fetch;
   runSource?: typeof searchOne;
@@ -191,7 +192,8 @@ export async function searchAll(
   await options.onProgress?.({ totalSources: sources.length, completedSources, elapsedMs: 0 });
   const worker = async () => {
     while (pending.length && !options.signal?.aborted) {
-      const group = pending.shift()!;
+      const firstNormal = pending.findIndex((group) => !options.deferSource?.(sources[group[0]]!));
+      const group = pending.splice(Math.max(0, firstNormal), 1)[0]!;
       const index = group.shift()!;
       outcomes[index] = await (options.runSource ?? searchOne)(sources[index]!, key, page, options);
       completedSources++;

@@ -13,13 +13,17 @@ Token 可操作实例级业务资源，当前不提供每个接入方独立的�
 ## 身份、搜索与详情
 
 | 类型 | 搜索 | 详情组成 | 稳定资源身份 |
-| --- | --- | --- | --- |
+| ---- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------- |
 | 漫画 | `GET /search?keyword=…&sources=…`，或 `/search/{sourceKey}?keyword=…&page=1` | `GET /comics/{sourceKey}/detail?comicId=…` | `sourceKey + comicId`；搜索卡片的 `id` 就是详情请求的 `comicId` |
 | 小说 | `POST /novels/search` | 搜索结果书目元数据 + `POST /novels/catalog` 的目录或文件信息 | `sourceId + bookUrl` |
 
 表中省略 `/api/v1`。路径段、查询参数须分别 URL 编码，尤其是可能为 URL 的漫画 ID。不要按书名合并不同来源或文件版本。漫画详情返回 `comicId`，不要求返回搜索卡片的 `id`；详情 `tags` 为分组对象，搜索卡片 `tags` 为字符串数组。
 
-漫画聚合搜索返回各源首批结果、错误或冷却跳过记录；一个源失败不等于整个请求失败。后续翻页走单源搜索：有 `next` 时传回原样游标，否则按 `maxPage` 翻页。源 ID 可从 `GET /sources/installed` 和 `GET /novels/sources` 获得；源配置管理不是每次获取作品的必要步骤。
+漫画聚合搜索返回各源首批结果、错误或隔离跳过记录；一个源失败不等于整个请求失败。后续翻页走单源搜索：有 `next` 时传回原样游标，否则按 `maxPage` 翻页。源 ID 可从 `GET /sources/installed` 和 `GET /novels/sources` 获得；源配置管理不是每次获取作品的必要步骤。
+
+源隔离采用最长七天间隔的按需探测，不自动永久停用。普通聚合默认跳过隔离源，并最多追加一个到期探测；首次成功后进入 `recovering`，至少五分钟后再次成功才恢复普通搜索。`cooldownUntil` 是允许探测时间，不是自动启用时间。
+
+漫画按 `POST /search/plan` 的每项 `intent` 调用单源接口，例如 `GET /search/{sourceKey}?keyword=书名&page=1&intent=probe`；默认 `intent=normal` 不能绕过隔离。明确的用户“立即重试”才使用 `intent=manual`；小说以 `includeIsolated=true` 表达同一意图。不要把所有请求自动标记为人工重试。`409 SOURCE_ISOLATED` 和 `409 SOURCE_PROBE_BUSY` 分别表示门禁和占用冲突，应提示等待，不自动紧密重试；人工操作也不能绕过停用、上游 `Retry-After` 或五分钟恢复验证间隔。小说流中的 `status=skipped` 为执行时跳过，`probe=true` 表示自动恢复探测，均应与源执行失败区分。详见[API 源质量与搜索计划](api.md#源质量与搜索计划)。
 
 小说搜索请求例如：
 
@@ -85,13 +89,15 @@ EPUB、PDF、CBZ 等保留上游原格式，不承诺隐式转换；不要对 PD
 {
   "id":"task-id",
   "status":"completed",
-  "artifacts":[{
+  "artifacts": [
+{
     "format":"cbz",
     "status":"ready",
     "name":"书名.cbz",
     "url":"/api/v1/downloads/task-id/cbz",
     "size":123456
-  }]
+}
+  ]
 }
 ```
 

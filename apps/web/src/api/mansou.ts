@@ -65,7 +65,8 @@ export const mansouApi = {
       method: "PUT",
       body: JSON.stringify({ favorite }),
     }),
-  listSourceMetadata: () => api<SourceMetadata[]>("/sources/metadata"),
+  listSourceMetadata: (signal?: AbortSignal) =>
+    api<SourceMetadata[]>("/sources/metadata", { signal }),
   listAvailableSources: () => api<RepositorySource[]>("/sources/available"),
   installSource: (source: string) =>
     api("/sources/install", { method: "POST", body: JSON.stringify({ source }) }),
@@ -147,8 +148,9 @@ export const mansouApi = {
     keyword: string,
     cursor?: { page?: number; next?: string | null },
     signal?: AbortSignal,
+    intent: "normal" | "probe" | "manual" = "normal",
   ) => {
-    const params = new URLSearchParams({ keyword });
+    const params = new URLSearchParams({ keyword, intent });
     if (cursor?.next) params.set("next", cursor.next);
     else params.set("page", String(cursor?.page ?? 1));
     return api<SearchResult>(

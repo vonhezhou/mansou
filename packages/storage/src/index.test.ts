@@ -26,7 +26,7 @@ describe("storage migrations", () => {
     }
   });
 
-  it.each([1, 3, 4, 5, 6, 7, 8, 9])(
+  it.each([1, 3, 4, 5, 6, 7, 8, 9, 10])(
     "opens a version %i database without changing existing history",
     async (version) => {
       const dir = await mkdtemp(path.join(os.tmpdir(), "mansou-storage-test-"));
@@ -40,6 +40,7 @@ describe("storage migrations", () => {
           if (version < 7) db.exec("drop table novel_records");
           if (version < 8) db.exec("alter table sources drop column favorite");
           if (version < 9) db.exec("drop table source_quality");
+          db.exec("drop table source_search_leases");
           db.exec(
             "create table history (id text primary key, page integer); insert into history values ('mock:comic-1', 3)",
           );
@@ -60,10 +61,15 @@ describe("storage migrations", () => {
           ]);
           expect(
             reopened.prepare("select max(version) as version from schema_migrations").get(),
-          ).toEqual({ version: 10 });
+          ).toEqual({ version: 11 });
           expect(
             reopened.prepare("select name from sqlite_master where name = 'novel_records'").get(),
           ).toEqual({ name: "novel_records" });
+          expect(
+            reopened
+              .prepare("select name from sqlite_master where name = 'source_search_leases'")
+              .get(),
+          ).toEqual({ name: "source_search_leases" });
         } finally {
           reopened.close();
         }

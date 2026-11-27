@@ -84,7 +84,12 @@ export function InstalledSourcesList(props: InstalledSourcesListProps) {
                   </span>
                 </div>
                 <SourceHealthStatus health={source.health} />
-                <SourceQualityStatus kind="comic" sourceKey={source.key} quality={source.quality} />
+                <SourceQualityStatus
+                  kind="comic"
+                  sourceKey={source.key}
+                  quality={source.quality}
+                  enabled={Boolean(source.enabled)}
+                />
                 <div className="source-actions">
                   <button
                     className="secondary-button"

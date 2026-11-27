@@ -1,3 +1,4 @@
+import { ApiError } from "../api/client.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -354,6 +355,7 @@ it("loads more using the submitted keyword and source after the controls change"
     "原关键词",
     { page: 2 },
     expect.any(AbortSignal),
+    "manual",
   );
   expect(state.searchQuery).toEqual({
     keyword: "原关键词",
@@ -677,4 +679,37 @@ it("质量计划改变执行顺序并保留冷却跳过，人工重试选项传�
   expect(state.aggregatedResults.find((item) => item.sourceKey === "cooling")?.skipped).toBe(true);
   expect(state.aggregatePendingKeys).toEqual([]);
   expect(plan).toHaveBeenCalledWith(["a", "b", "cooling"], true, {}, expect.any(AbortSignal));
+});
+
+it("聚合执行传回服务端探测意图，占用冲突列入跳过而非失败", async () => {
+  const quality = {
+    score: 10,
+    state: "isolated" as const,
+    checkedAt: new Date().toISOString(),
+    operations: [],
+  };
+  vi.mocked(mansouApi.searchPlan).mockResolvedValue({
+    sources: [{ sourceKey: "probe", groupKey: "site", quality, intent: "probe" }],
+    skipped: [],
+  });
+  const search = vi
+    .spyOn(mansouApi, "search")
+    .mockRejectedValue(new ApiError(409, "SOURCE_PROBE_BUSY", "正在探测"));
+  await act(async () => {
+    state.setSearchMode("aggregate");
+    state.toggleAggregateSource("probe");
+    state.setKeyword("测试");
+  });
+  await act(async () => state.submitSearch());
+  expect(search).toHaveBeenCalledWith(
+    "probe",
+    "测试",
+    { page: 1 },
+    expect.any(AbortSignal),
+    "probe",
+  );
+  expect(state.aggregatedResults).toMatchObject([
+    { sourceKey: "probe", probe: true, skipped: true, reason: "busy" },
+  ]);
+  expect(state.aggregatedResults[0].error).toBeUndefined();
 });

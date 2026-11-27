@@ -63,6 +63,7 @@ export class ZlibraryClient {
     private readonly fetcher: typeof fetch,
     readonly sessions: NovelSessionStore,
     private readonly origin: () => string,
+    private readonly onRateLimited?: (value: string | null) => void,
   ) {}
   domain() {
     const url = new URL(this.origin());
@@ -96,6 +97,11 @@ export class ZlibraryClient {
       redirect: "manual",
       signal,
     });
+    if (response.status === 429) {
+      this.onRateLimited?.(response.headers.get("retry-after"));
+      await response.body?.cancel();
+      throw new SourceError("RATE_LIMITED", "Z-Library 限制了请求频率");
+    }
     // 带会话的 EAPI 请求禁止重定向，避免镜像将凭据转交其他站点。
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();

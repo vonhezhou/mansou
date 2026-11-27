@@ -11,6 +11,7 @@ export async function searchNovels(
   onUpdate: (result: Search) => void,
   signal?: AbortSignal,
   includeIsolated = false,
+  sourceIds?: string[],
 ): Promise<void> {
   const response = await apiResponse("/novels/search", {
     method: "POST",
@@ -18,6 +19,7 @@ export async function searchNovels(
       keyword,
       page,
       includeIsolated,
+      ...(sourceIds ? { sourceIds } : {}),
       preferences: sourcePreferences("novel"),
     }),
     signal,

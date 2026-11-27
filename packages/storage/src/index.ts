@@ -515,4 +515,21 @@ function migrate(db: Database.Database) {
       `);
     })();
   }
+  if (version < 11) {
+    db.transaction(() => {
+      db.exec(`
+        create table if not exists source_search_leases (
+          kind text not null,
+          source_key text not null,
+          token text not null,
+          automatic integer not null,
+          expires_at integer not null,
+          primary key(kind, source_key)
+        );
+        create unique index if not exists source_search_auto_lease
+          on source_search_leases(automatic) where automatic = 1;
+        insert into schema_migrations(version, applied_at) values (11, datetime('now'));
+      `);
+    })();
+  }
 }

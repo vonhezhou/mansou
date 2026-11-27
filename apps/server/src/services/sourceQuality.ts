@@ -1,3 +1,6 @@
+import { retryAfterDeadline } from "@mansou/core";
+import { randomUUID } from "node:crypto";
+import { AppError } from "../errors.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { StorageDatabase } from "@mansou/storage";
 
@@ -23,11 +26,17 @@ type OperationRecord = {
   lastError?: Category;
   cooldownUntil?: number;
   cooldownLevel: number;
+  degraded?: boolean;
+  recoverySince?: number;
+  lastProbeAt?: number;
+  lastProbeResult?: "success" | "failure";
+  retryAfterUntil?: number;
 };
 type QualityRecord = {
   version: string;
   operations: Partial<Record<QualityOperation, OperationRecord>>;
   recentEvents: string[];
+  suspended?: boolean;
 };
 export type QualityEvent = {
   id?: string;
@@ -36,9 +45,15 @@ export type QualityEvent = {
   errorCode?: string;
   nonempty?: boolean;
   cancelled?: boolean;
+  retryAfterUntil?: number;
 };
 const hourMs = 3_600_000;
 const retentionMs = 7 * 24 * hourMs;
+export type SearchIntent = "normal" | "probe" | "manual";
+const backoffMs = [300_000, 1_800_000, 7_200_000, 43_200_000, 86_400_000, 604_800_000];
+const recoveryMs = 300_000;
+const delay = (level: number) => backoffMs[Math.min(backoffMs.length, Math.max(1, level)) - 1];
+const isolated = (operation?: OperationRecord) => Boolean(operation?.cooldownLevel);
 const latencyBounds = [250, 1000, 3000, 10000, 30000];
 const emptyOperation = (): OperationRecord => ({
   buckets: [],
@@ -75,6 +90,19 @@ function category(code?: string): Category | "excluded" | undefined {
 /** 仅接收分类结果和计数；参数、作品与错误原文不会进入持久化统计。 */
 export class SourceQualityService {
   private readonly scope = new AsyncLocalStorage<AbortSignal>();
+  private readonly calls = new AsyncLocalStorage<{
+    kind: SourceKind;
+    key: string;
+    token: string;
+    probe: boolean;
+    controller: AbortController;
+    retryAfterUntil?: number;
+  }>();
+  private readonly active = new Map<
+    string,
+    { kind: SourceKind; key: string; controller: AbortController; finished: Promise<void> }
+  >();
+  private closed = false;
   private networkFailures: Array<{ identity: string; time: number }> = [];
 
   constructor(
@@ -89,14 +117,134 @@ export class SourceQualityService {
     return this.scope.getStore();
   }
 
-  register(kind: SourceKind, key: string, version: string) {
+  /** 计划只排列候选；执行时在同一 SQLite 事务内检查时间、状态并占用额度。 */
+  async executeSearch<T>(
+    kind: SourceKind,
+    key: string,
+    intent: SearchIntent,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.closed) throw new AppError("APP_CLOSING", "服务正在关闭");
+    const controller = new AbortController();
+    const token = randomUUID();
+    const now = this.now();
+    const probe = this.db.transaction(() => {
+      const record = this.db.get<QualityRecord>(kind, key);
+      if (record?.suspended) throw new AppError("SOURCE_NOT_LOADED", "源已停用");
+      const operation = record?.operations.search;
+      const guarded = isolated(operation);
+      if (
+        guarded &&
+        (intent === "normal" || (intent === "probe" && (operation!.cooldownUntil ?? 0) > now))
+      )
+        throw new AppError("SOURCE_ISOLATED", "源处于隔离或恢复观察中，等待低频探测或显式重试");
+      if ((operation?.retryAfterUntil ?? 0) > now)
+        throw new AppError("SOURCE_ISOLATED", "上游限流等待时间尚未结束");
+      if (
+        guarded &&
+        operation!.recoverySince !== undefined &&
+        now - operation!.recoverySince < recoveryMs
+      )
+        throw new AppError("SOURCE_ISOLATED", "恢复验证需与首次成功至少间隔五分钟");
+      if (
+        !this.db.acquire(
+          kind,
+          key,
+          token,
+          guarded && intent === "probe",
+          now,
+          now + timeoutMs + 5000,
+        )
+      )
+        throw new AppError("SOURCE_PROBE_BUSY", "该源正在执行或自动探测额度已占用，请稍后重试");
+      if (guarded)
+        this.db.update<QualityRecord>(kind, key, (value) => {
+          const op = value!.operations.search!;
+          op.lastProbeAt = now;
+          op.lastProbeResult = undefined;
+          // 已启动即预扣限频，取消、崩溃或实例网络异常都不能形成紧密重试。
+          op.cooldownUntil =
+            now + (op.recoverySince !== undefined ? recoveryMs : delay(op.cooldownLevel));
+          return value;
+        });
+      return guarded;
+    });
+    const combined = AbortSignal.any([
+      controller.signal,
+      ...(signal ? [signal] : []),
+      AbortSignal.timeout(timeoutMs),
+    ]);
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.active.set(token, { kind, key, controller, finished });
+    try {
+      return await this.calls.run({ kind, key, token, probe, controller }, () =>
+        this.withSignal(combined, () => work(combined)),
+      );
+    } finally {
+      this.active.delete(token);
+      try {
+        this.db.release(kind, key, token);
+      } finally {
+        finish();
+      }
+    }
+  }
+
+  setEnabled(kind: SourceKind, key: string, enabled: boolean) {
+    if (Boolean(this.db.get<QualityRecord>(kind, key)?.suspended) !== !enabled)
+      this.db.update<QualityRecord>(kind, key, (record) =>
+        record ? { ...record, suspended: !enabled } : undefined,
+      );
+    if (!enabled) this.cancel(kind, key);
+  }
+
+  private cancel(kind: SourceKind, key: string) {
+    for (const call of this.active.values())
+      if (call.kind === kind && call.key === key) call.controller.abort();
+  }
+
+  close() {
+    this.closed = true;
+    for (const call of this.active.values()) call.controller.abort();
+  }
+
+  drain() {
+    return Promise.all([...this.active.values()].map((call) => call.finished));
+  }
+
+  rateLimited(value: string | null) {
+    const call = this.calls.getStore();
+    if (call)
+      call.retryAfterUntil =
+        Math.max(call.retryAfterUntil ?? 0, retryAfterDeadline(value, this.now()) ?? 0) ||
+        undefined;
+  }
+
+  register(kind: SourceKind, key: string, version: string, previousVersion?: string) {
     if (this.db.get<QualityRecord>(kind, key)?.version === version) return;
+    const previous = this.db.get<QualityRecord>(kind, key);
+    if (previousVersion && previous?.version === previousVersion) {
+      this.db.update<QualityRecord>(kind, key, (current) =>
+        current?.version === previousVersion ? { ...current, version } : current,
+      );
+      return;
+    }
+    this.cancel(kind, key);
     this.db.update<QualityRecord>(kind, key, (current) =>
-      current?.version === version ? current : { version, operations: {}, recentEvents: [] },
+      current?.version === version
+        ? current
+        : { version, operations: {}, recentEvents: [], suspended: current?.suspended },
     );
   }
 
   delete(kind: SourceKind, key: string) {
+    this.cancel(kind, key);
     this.db.delete(kind, key);
   }
 
@@ -105,6 +253,13 @@ export class SourceQualityService {
   }
 
   record(kind: SourceKind, key: string, version: string, event: QualityEvent) {
+    const call = this.calls.getStore();
+    if (
+      event.operation === "search" &&
+      call &&
+      (call.controller.signal.aborted || !this.db.owns(kind, key, call.token, this.now()))
+    )
+      return;
     const error = category(event.errorCode);
     if (event.cancelled || this.scope.getStore()?.aborted || error === "excluded") return;
     const now = this.now();
@@ -118,7 +273,9 @@ export class SourceQualityService {
     // 删除、更新源之后迟到的旧调用不能重建记录或污染新规则。
     if (!current || current.version !== version) return;
     this.db.update<QualityRecord>(kind, key, (record) => {
-      if (!record || record.version !== version) return record;
+      if (!record || record.version !== version || record.suspended) return record;
+      if (event.operation === "search" && call && !this.db.owns(kind, key, call.token, now))
+        return record;
       const value = record;
       const id = event.id;
       if (id && value.recentEvents.includes(id)) return value;
@@ -139,25 +296,39 @@ export class SourceQualityService {
         };
         operation.buckets.push(bucket);
       }
+      if (operation.consecutiveFailures >= 3) operation.degraded = true;
       if (error) {
         bucket.failure++;
-        if (!operation.consecutiveFailures || (operation.lastFailureAt ?? 0) < now - retentionMs) {
+        if (
+          !operation.consecutiveFailures ||
+          (!isolated(operation) && (operation.lastFailureAt ?? 0) < now - retentionMs)
+        ) {
           operation.consecutiveFailures = 0;
-          if ((operation.lastFailureAt ?? 0) < now - retentionMs) operation.cooldownLevel = 0;
+          operation.degraded = false;
           operation.failureSince = now;
         }
         operation.consecutiveFailures++;
+        if (operation.consecutiveFailures >= 3) operation.degraded = true;
         operation.consecutiveSuccesses = 0;
         operation.lastFailureAt = now;
         operation.lastError = error;
         const sustained =
           operation.consecutiveFailures >= 5 && now - operation.failureSince! >= 120_000;
-        if (error === "limited" || sustained) {
-          if ((operation.cooldownUntil ?? 0) <= now)
-            operation.cooldownLevel = Math.min(7, operation.cooldownLevel + 1);
-          operation.cooldownUntil =
-            now + Math.min(3_600_000, 60_000 * 2 ** (operation.cooldownLevel - 1));
+        if (isolated(operation) || error === "limited" || sustained) {
+          // 一次真实执行失败推进一级；排队、到期和统计过期均不推进或清空退避。
+          operation.cooldownLevel = Math.min(backoffMs.length, operation.cooldownLevel + 1);
+          operation.recoverySince = undefined;
+          operation.retryAfterUntil =
+            Math.max(
+              operation.retryAfterUntil ?? 0,
+              event.retryAfterUntil ?? call?.retryAfterUntil ?? 0,
+            ) || undefined;
+          operation.cooldownUntil = Math.max(
+            now + delay(operation.cooldownLevel),
+            operation.retryAfterUntil ?? 0,
+          );
         }
+        if (call?.probe) operation.lastProbeResult = "failure";
       } else {
         bucket.success++;
         if (event.nonempty) bucket.nonempty++;
@@ -170,8 +341,20 @@ export class SourceQualityService {
         operation.consecutiveFailures = 0;
         operation.failureSince = undefined;
         operation.consecutiveSuccesses++;
-        operation.cooldownUntil = undefined;
-        if (operation.consecutiveSuccesses >= 2) operation.cooldownLevel = 0;
+        if (operation.consecutiveSuccesses >= 2) operation.degraded = false;
+        if (isolated(operation)) {
+          if (operation.recoverySince === undefined) {
+            operation.recoverySince = now;
+            operation.cooldownUntil = now + recoveryMs;
+          } else if (now - operation.recoverySince >= recoveryMs) {
+            operation.cooldownLevel = 0;
+            operation.degraded = false;
+            operation.cooldownUntil = undefined;
+            operation.recoverySince = undefined;
+            operation.retryAfterUntil = undefined;
+          }
+        }
+        if (call?.probe) operation.lastProbeResult = "success";
       }
       value.operations[event.operation] = operation;
       return value;
@@ -206,16 +389,16 @@ export class SourceQualityService {
       const hitFactor = name === "search" ? (nonempty + 1) / (successes + 2) : 1;
       const score = Math.round(0.7 * reliability + 0.3 * speed * hitFactor);
       const recentFailure = (item.lastFailureAt ?? 0) > now - retentionMs;
-      const consecutiveFailures = recentFailure ? item.consecutiveFailures : 0;
-      const cooldownUntil =
-        (item.cooldownUntil ?? 0) > now ? new Date(item.cooldownUntil!).toISOString() : undefined;
-      let state: "observing" | "normal" | "preferred" | "degraded" | "isolated" = "normal";
-      if (cooldownUntil) state = "isolated";
-      else if (
-        consecutiveFailures >= 3 ||
-        (item.cooldownLevel > 0 && item.consecutiveSuccesses < 2 && recentFailure)
-      )
-        state = "degraded";
+      const consecutiveFailures = recentFailure || isolated(item) ? item.consecutiveFailures : 0;
+      const cooldownUntil = isolated(item)
+        ? new Date(
+            item.cooldownUntil ?? item.lastSuccessAt ?? item.lastFailureAt ?? 0,
+          ).toISOString()
+        : undefined;
+      let state: "observing" | "normal" | "preferred" | "degraded" | "isolated" | "recovering" =
+        "normal";
+      if (isolated(item)) state = item.recoverySince !== undefined ? "recovering" : "isolated";
+      else if (consecutiveFailures >= 3 || (item.degraded && recentFailure)) state = "degraded";
       else if (samples < 5) state = "observing";
       else if (score >= 75 && consecutiveFailures === 0) state = "preferred";
       const totalSuccess = buckets.reduce((sum, bucket) => sum + bucket.success, 0);
@@ -246,6 +429,10 @@ export class SourceQualityService {
         lastFailureAt: item.lastFailureAt ? new Date(item.lastFailureAt).toISOString() : undefined,
         lastError: item.lastError,
         cooldownUntil,
+        cooldownLevel: item.cooldownLevel,
+        lastProbeAt:
+          item.lastProbeAt !== undefined ? new Date(item.lastProbeAt).toISOString() : undefined,
+        lastProbeResult: item.lastProbeResult,
       };
     });
     const search = operations.find((item) => item.operation === "search");
@@ -258,6 +445,9 @@ export class SourceQualityService {
       score: Math.max(0, (search?.score ?? 50) - penalty),
       state: search?.state ?? ("observing" as const),
       cooldownUntil: search?.cooldownUntil,
+      cooldownLevel: search?.cooldownLevel ?? 0,
+      lastProbeAt: search?.lastProbeAt,
+      lastProbeResult: search?.lastProbeResult,
       checkedAt: new Date(now).toISOString(),
       operations,
     };
@@ -273,9 +463,19 @@ export class SourceQualityService {
       ...item,
       quality: this.snapshot(kind, item.key, item.version),
     }));
-    const skipped = scored.filter((item) => !includeIsolated && item.quality.state === "isolated");
+    const guarded = (item: (typeof scored)[number]) =>
+      ["isolated", "recovering"].includes(item.quality.state);
+    const due = scored
+      .filter((item) => guarded(item) && Date.parse(item.quality.cooldownUntil ?? "") <= this.now())
+      .sort(
+        (a, b) =>
+          Date.parse(a.quality.lastProbeAt ?? a.quality.cooldownUntil!) -
+          Date.parse(b.quality.lastProbeAt ?? b.quality.cooldownUntil!),
+      );
+    const probe = !includeIsolated ? due[0] : undefined;
+    const skipped = scored.filter((item) => !includeIsolated && guarded(item) && item !== probe);
     const queued = scored
-      .filter((item) => includeIsolated || item.quality.state !== "isolated")
+      .filter((item) => !guarded(item))
       .sort(
         (a, b) =>
           b.quality.score +
@@ -295,11 +495,21 @@ export class SourceQualityService {
         queued.splice(2, 0, probe);
       }
     }
+    const selected = [
+      ...queued,
+      ...(includeIsolated ? scored.filter(guarded) : probe ? [probe] : []),
+    ];
     return {
-      sources: queued.map((item) => ({ sourceKey: item.key, quality: item.quality })),
+      sources: selected.map((item) => ({
+        sourceKey: item.key,
+        quality: item.quality,
+        intent: (includeIsolated ? "manual" : guarded(item) ? "probe" : "normal") as SearchIntent,
+      })),
       skipped: skipped.map((item) => ({
         sourceKey: item.key,
         cooldownUntil: item.quality.cooldownUntil!,
+        reason:
+          item.quality.state === "recovering" ? ("recovering" as const) : ("isolated" as const),
       })),
     };
   }

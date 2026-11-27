@@ -126,3 +126,32 @@ export function parseSources(input: unknown): BookSource[] {
   registerSources(values as BookSource[]);
   return structuredClone(values) as BookSource[];
 }
+
+/** 展示信息与人工启停不影响规则质量身份；对象键顺序不影响指纹。 */
+export function sourceFingerprint(source: BookSource): string {
+  const display = new Set([
+    "bookSourceName",
+    "bookSourceComment",
+    "bookSourceGroup",
+    "lastUpdateTime",
+    "enabled",
+    "enabledExplore",
+  ]);
+  const ordered = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(ordered)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([key, item]) => [key, ordered(item)]),
+          )
+        : value;
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        ordered(Object.fromEntries(Object.entries(source).filter(([key]) => !display.has(key)))),
+      ),
+    )
+    .digest("hex");
+}

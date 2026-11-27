@@ -7,7 +7,11 @@ import { createWorker } from "./workerThread.js";
 
 type Response =
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: { message: string; code?: PluginErrorCode } };
+  | {
+      id: number;
+      ok: false;
+      error: { message: string; code?: PluginErrorCode; retryAfterUntil?: number };
+    };
 export class WorkerExecutor implements Executor {
   metadata!: SourceMetadata;
   private nextId = 0;
@@ -38,6 +42,9 @@ export class WorkerExecutor implements Executor {
             message.error.code ?? "PLUGIN_SOURCE_ERROR",
             message.error.message,
             this.metadata?.key,
+            undefined,
+            undefined,
+            message.error.retryAfterUntil,
           ),
         );
     });

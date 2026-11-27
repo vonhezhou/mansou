@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -8,8 +8,9 @@ import { readConfig } from "../src/config/config.js";
 it("通过真实插件调用更新源元数据，空结果算成功且不泄漏错误原文，重载后清空", async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "mansou-health-"));
   const { app, context } = await buildApp(undefined, { ...readConfig(), dataDir });
-  const file = path.join(dataDir, "health.js");
+  const file = path.join(context.paths.scripts, "health.js");
   try {
+    await mkdir(context.paths.scripts, { recursive: true });
     await writeFile(
       file,
       `class Health extends ComicSource {
@@ -53,6 +54,11 @@ it("通过真实插件调用更新源元数据，空结果算成功且不泄漏�
       operations: [{ lastErrorCode: "PLUGIN_RATE_LIMITED" }],
     });
 
+    // 第三方单源调用与网页逐源调用也必须执行服务端隔离门禁。
+    const blocked = await app.inject("/api/v1/search/health?keyword=empty");
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.code).toBe("SOURCE_ISOLATED");
+
     const plan = await app.inject({
       method: "POST",
       url: "/api/v1/search/plan",
@@ -68,6 +74,18 @@ it("通过真实插件调用更新源元数据，空结果算成功且不泄漏�
     expect(await context.search.aggregatedSearch("empty", [])).toMatchObject([
       { sourceKey: "health", skipped: true },
     ]);
+    const manual = await app.inject("/api/v1/search/health?keyword=empty&intent=manual");
+    expect(manual.statusCode).toBe(200);
+    expect(context.quality.snapshot("comic", "health").state).toBe("recovering");
+    expect((await app.inject("/api/v1/search/health?keyword=empty&intent=manual")).statusCode).toBe(
+      409,
+    );
+    await context.sources.setEnabled("health", false);
+    expect((await app.inject("/api/v1/search/health?keyword=empty&intent=manual")).statusCode).toBe(
+      422,
+    );
+    await context.sources.setEnabled("health", true);
+    expect(context.quality.snapshot("comic", "health").state).toBe("recovering");
   } finally {
     await app.close();
     await rm(dataDir, { recursive: true, force: true });

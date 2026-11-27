@@ -2,6 +2,7 @@ import { NovelEngineExecutor } from "./engineExecutor.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   parseSources,
+  sourceFingerprint,
   SourceError,
   assertSupported,
   assertDownloadSupported,
@@ -58,6 +59,7 @@ export class NovelSourceService {
         const checked = this.record(row.raw, row.summary.groupId).summary;
         const summary = {
           ...row.summary,
+          hash: checked.hash,
           searchSupported: checked.searchSupported,
           downloadSupported: checked.downloadSupported,
           searchError: checked.searchError,
@@ -65,7 +67,12 @@ export class NovelSourceService {
         };
         if (JSON.stringify(summary) !== JSON.stringify(row.summary))
           this.db.save("source", row.summary.id, { ...row, summary });
-        this.quality?.register("novel", row.summary.id, row.summary.hash);
+        this.quality?.register(
+          "novel",
+          row.summary.id,
+          summary.hash,
+          row.summary.hash === hash(JSON.stringify(row.raw)) ? row.summary.hash : undefined,
+        );
       }
     });
   }
@@ -77,6 +84,10 @@ export class NovelSourceService {
   state(): components["schemas"]["NovelState"] {
     const sources = this.db.list<SourceRecord>("source").map((row) => {
       this.quality?.register("novel", row.summary.id, row.summary.hash);
+      const groupEnabled =
+        row.summary.groupId === "local" ||
+        this.db.get<Subscription>("subscription", row.summary.groupId)?.enabled === true;
+      this.quality?.setEnabled("novel", row.summary.id, row.summary.enabled && groupEnabled);
       return {
         ...row.summary,
         url: this.zlibrary && isZlibrary(row.raw) ? this.zlibrary.domain() : row.summary.url,
@@ -122,7 +133,7 @@ export class NovelSourceService {
         name: raw.bookSourceName,
         provider: isZlibrary(raw) ? "zlibrary" : undefined,
         url: raw.bookSourceUrl,
-        hash: hash(JSON.stringify(raw)),
+        hash: sourceFingerprint(raw),
         enabled: old?.summary.enabled ?? raw.enabled !== false,
         favorite: old?.summary.favorite ?? false,
         searchSupported: !searchError,
@@ -162,17 +173,20 @@ export class NovelSourceService {
           this.engine.sessions.clear(row.summary.id);
           this.db.delete("source", row.summary.id);
           this.quality?.delete("novel", row.summary.id);
-        } else
+        } else {
+          this.quality?.setEnabled("novel", row.summary.id, action === "enable");
           this.db.save("source", row.summary.id, {
             ...row,
             summary: { ...row.summary, enabled: action === "enable" },
           });
+        }
       }
     });
     return this.state();
   }
   setEnabled(id: string, enabled: boolean) {
     const row = this.source(id, false);
+    this.quality?.setEnabled("novel", id, enabled);
     row.summary.enabled = enabled;
     this.db.save("source", id, row);
     return this.state();
@@ -396,6 +410,8 @@ export class NovelSourceService {
     return searchAll(sources, keyword, page, {
       timeoutMs: this.timeoutMs,
       concurrency: 3,
+      deferSource: (source) =>
+        plan?.sources.find((item) => item.sourceKey === source.id)?.intent === "probe",
       sourceGroup: (source) => {
         try {
           return new URL(source.source.bookSourceUrl).hostname;
@@ -409,55 +425,88 @@ export class NovelSourceService {
         onProgress?.({ ...progress, candidateSources: selected.length, skippedSources }),
       runSource: async (source, key, page, options) => {
         const started = performance.now();
+        const intent =
+          plan?.sources.find((item) => item.sourceKey === source.id)?.intent ?? "normal";
+        const work = async (signal: AbortSignal | undefined) => {
+          this.source(source.id);
+          try {
+            if (this.zlibrary && isZlibrary(source.source)) {
+              const result = await this.zlibrary.search(key, intent === "probe" ? 1 : page, signal);
+              this.quality?.record("novel", source.id, sourceFingerprint(source.source), {
+                operation: "search",
+                elapsedMs: performance.now() - started,
+                nonempty: result.books.length > 0,
+              });
+              return {
+                sourceId: source.id,
+                sourceName: source.source.bookSourceName,
+                status: "ok" as const,
+                elapsedMs: Math.round(performance.now() - started),
+                books: result.books.map((book) => ({
+                  name: book.title,
+                  author: book.author,
+                  bookUrl: this.zlibrary!.bookUrl(book.id),
+                  coverUrl: book.cover,
+                  intro: book.description,
+                  kind: [book.format.toUpperCase(), book.language, book.publisher, book.year]
+                    .filter(Boolean)
+                    .join(" · "),
+                  file: {
+                    format: book.format,
+                    size: book.size,
+                    language: book.language,
+                    publisher: book.publisher,
+                    year: book.year,
+                  },
+                })),
+              };
+            }
+            return await this.engine.execute<SourceOutcome>(
+              "search",
+              [source, key, intent === "probe" ? 1 : page],
+              signal,
+              source.id,
+            );
+          } catch (error) {
+            if (this.zlibrary && isZlibrary(source.source))
+              this.quality?.record("novel", source.id, sourceFingerprint(source.source), {
+                operation: "search",
+                elapsedMs: performance.now() - started,
+                errorCode: signal?.aborted
+                  ? "CANCELLED"
+                  : error instanceof SourceError
+                    ? error.code
+                    : "NETWORK_ERROR",
+              });
+            throw error;
+          }
+        };
         try {
-          if (this.zlibrary && isZlibrary(source.source)) {
-            const result = await this.zlibrary.search(key, page, options.signal);
-            this.quality?.record("novel", source.id, hash(JSON.stringify(source.source)), {
-              operation: "search",
-              elapsedMs: performance.now() - started,
-              nonempty: result.books.length > 0,
-            });
+          const result = this.quality
+            ? await this.quality.executeSearch(
+                "novel",
+                source.id,
+                intent,
+                options.signal,
+                this.timeoutMs + 3000,
+                work,
+              )
+            : await work(options.signal);
+          return { ...result, probe: intent === "probe" };
+        } catch (error) {
+          if (
+            error instanceof AppError &&
+            ["SOURCE_ISOLATED", "SOURCE_PROBE_BUSY"].includes(error.code)
+          )
             return {
               sourceId: source.id,
               sourceName: source.source.bookSourceName,
-              status: "ok" as const,
-              elapsedMs: Math.round(performance.now() - started),
-              books: result.books.map((book) => ({
-                name: book.title,
-                author: book.author,
-                bookUrl: this.zlibrary!.bookUrl(book.id),
-                coverUrl: book.cover,
-                intro: book.description,
-                kind: [book.format.toUpperCase(), book.language, book.publisher, book.year]
-                  .filter(Boolean)
-                  .join(" · "),
-                file: {
-                  format: book.format,
-                  size: book.size,
-                  language: book.language,
-                  publisher: book.publisher,
-                  year: book.year,
-                },
-              })),
+              status: "skipped" as const,
+              books: [],
+              elapsedMs: 0,
+              skipReason:
+                error.code === "SOURCE_PROBE_BUSY" ? ("busy" as const) : ("isolated" as const),
             };
-          }
-          return await this.engine.execute<SourceOutcome>(
-            "search",
-            [source, key, page],
-            options.signal,
-            source.id,
-          );
-        } catch (error) {
-          if (this.zlibrary && isZlibrary(source.source))
-            this.quality?.record("novel", source.id, hash(JSON.stringify(source.source)), {
-              operation: "search",
-              elapsedMs: performance.now() - started,
-              errorCode: options.signal?.aborted
-                ? "CANCELLED"
-                : error instanceof SourceError
-                  ? error.code
-                  : "NETWORK_ERROR",
-            });
           return {
             sourceId: source.id,
             sourceName: source.source.bookSourceName,

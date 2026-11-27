@@ -1,3 +1,5 @@
+import { retryAfterDeadline } from "@mansou/core";
+import { PluginRuntimeError } from "../../errors.js";
 import * as cheerio from "cheerio";
 import crypto from "node:crypto";
 import { types } from "node:util";
@@ -292,6 +294,18 @@ export async function createRuntimeApi(
         redirect: "follow",
       });
 
+      if (response.status === 429) {
+        const until = retryAfterDeadline(response.headers.get("retry-after"));
+        await response.body?.cancel();
+        throw new PluginRuntimeError(
+          "PLUGIN_RATE_LIMITED",
+          "HTTP 429",
+          sourceKey,
+          undefined,
+          undefined,
+          until,
+        );
+      }
       const setCookies =
         typeof (response.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie ===
         "function"

@@ -16,7 +16,7 @@ parentPort?.on(
       parentPort?.postMessage({
         id: message.id,
         ok: false,
-        error: { code: error.code, message: error.message },
+        error: { code: error.code, message: error.message, retryAfterUntil: error.retryAfterUntil },
       });
     }
   },

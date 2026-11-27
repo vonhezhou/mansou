@@ -68,10 +68,11 @@ it("持续失败降级、冷却、重启恢复，试搜连续成功后恢复", (
   db = createStorage(directory);
   quality = new SourceQualityService(db.sourceQuality, () => now);
   expect(quality.snapshot("comic", "source").cooldownUntil).toBe(until);
-  now += 60_001;
+  now += 300_001;
   expect(quality.plan("comic", [{ key: "source" }]).sources).toHaveLength(1);
   record();
-  expect(quality.snapshot("comic", "source").state).toBe("degraded");
+  expect(quality.snapshot("comic", "source").state).toBe("recovering");
+  now += 300_000;
   record();
   expect(quality.snapshot("comic", "source").state).not.toBe("degraded");
 });
@@ -215,7 +216,8 @@ it("小说真实 Worker 的限流会冷却，默认跳过并报告数量，显�
     const retry = await sources.search("测试", 1, undefined, undefined, undefined, true);
     expect(retry.results).toHaveLength(1);
     expect(retry.skippedSources).toEqual([]);
-    expect(sources.state().sources[0].quality?.state).toBe("degraded");
+    expect(sources.state().sources[0].quality?.state).toBe("recovering");
+    now += 300_000;
     await sources.search("测试", 1);
     expect(sources.state().sources[0].quality?.state).not.toBe("degraded");
     quality.delete("novel", key);
@@ -300,4 +302,235 @@ it("受控快慢源基线中，排序提前有效结果且保留全量覆盖", a
   } finally {
     vi.useRealTimers();
   }
+});
+
+const execute = (intent: "normal" | "probe" | "manual", errorCode?: string) =>
+  quality.executeSearch("comic", "source", intent, undefined, 1000, async () => record(errorCode));
+
+it("长期隔离不随七天统计过期解除，失败探测按完整阶梯退避至七天", async () => {
+  record("PLUGIN_RATE_LIMITED");
+  const intervals = [
+    300_000, 1_800_000, 7_200_000, 43_200_000, 86_400_000, 604_800_000, 604_800_000,
+  ];
+  for (let index = 0; index < intervals.length; index++) {
+    const snapshot = quality.snapshot("comic", "source");
+    expect(Date.parse(snapshot.cooldownUntil!) - now).toBe(intervals[index]);
+    now = Date.parse(snapshot.cooldownUntil!);
+    expect(quality.snapshot("comic", "source").state).toBe("isolated");
+    await expect(execute("normal")).rejects.toMatchObject({ code: "SOURCE_ISOLATED" });
+    await execute("probe", "PLUGIN_SOURCE_ERROR");
+  }
+  now += 8 * 86_400_000;
+  expect(quality.snapshot("comic", "source")).toMatchObject({
+    state: "isolated",
+    cooldownLevel: 6,
+  });
+  expect(quality.plan("comic", [{ key: "source" }]).sources[0]).toMatchObject({ intent: "probe" });
+});
+
+it("恢复需间隔五分钟的两次成功，人工重试不能用连续点击解除隔离", async () => {
+  record("PLUGIN_RATE_LIMITED");
+  await execute("manual");
+  expect(quality.snapshot("comic", "source").state).toBe("recovering");
+  await expect(execute("manual")).rejects.toMatchObject({ code: "SOURCE_ISOLATED" });
+  now += 300_000;
+  await execute("probe", "PLUGIN_SOURCE_ERROR");
+  expect(quality.snapshot("comic", "source")).toMatchObject({
+    state: "isolated",
+    cooldownLevel: 2,
+  });
+  await execute("manual");
+  now += 300_000;
+  await execute("probe");
+  expect(quality.snapshot("comic", "source")).toMatchObject({ cooldownLevel: 0 });
+  expect(quality.snapshot("comic", "source").state).not.toBe("isolated");
+});
+
+it("到期源每轮最多一个且公平轮转，不挤占正常源首批位置", async () => {
+  for (const key of ["a", "b", "healthy"]) quality.register("comic", key, "v1");
+  for (const key of ["a", "b"])
+    quality.record("comic", key, "v1", {
+      operation: "search",
+      elapsedMs: 1,
+      errorCode: "RATE_LIMITED",
+    });
+  now += 300_000;
+  const candidates = ["a", "b", "healthy"].map((key) => ({ key }));
+  const plan = quality.plan("comic", candidates);
+  expect(plan.sources.map((source) => source.sourceKey)).toEqual(["healthy", "a"]);
+  expect(plan.skipped).toHaveLength(1);
+  await quality.executeSearch("comic", "a", "probe", undefined, 1000, async () => {});
+  expect(quality.plan("comic", candidates).sources.map((source) => source.sourceKey)).toEqual([
+    "healthy",
+    "b",
+  ]);
+});
+
+it("SQLite 跨连接共享漫画与小说自动额度，重复人工调用也互斥", async () => {
+  const otherDb = createStorage(directory);
+  const other = new SourceQualityService(otherDb.sourceQuality, () => now);
+  other.register("novel", "book", "v1");
+  record("PLUGIN_RATE_LIMITED");
+  other.record("novel", "book", "v1", {
+    operation: "search",
+    elapsedMs: 1,
+    errorCode: "RATE_LIMITED",
+  });
+  now += 300_000;
+  let release!: () => void;
+  const work = quality.executeSearch(
+    "comic",
+    "source",
+    "probe",
+    undefined,
+    1000,
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  try {
+    await expect(
+      other.executeSearch("novel", "book", "probe", undefined, 1000, async () => {}),
+    ).rejects.toMatchObject({ code: "SOURCE_PROBE_BUSY" });
+    await expect(execute("manual")).rejects.toMatchObject({ code: "SOURCE_PROBE_BUSY" });
+  } finally {
+    release();
+    await work;
+    otherDb.close();
+  }
+});
+
+it("租约过期后迟到成功不能恢复源或释放新占用，重启保持退避", async () => {
+  record("PLUGIN_RATE_LIMITED");
+  now += 300_000;
+  let release!: () => void;
+  const stale = quality.executeSearch("comic", "source", "probe", undefined, 1000, async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    record();
+  });
+  now += 300_000;
+  const restarted = new SourceQualityService(db.sourceQuality, () => now);
+  let finish!: () => void;
+  const current = restarted.executeSearch(
+    "comic",
+    "source",
+    "probe",
+    undefined,
+    1000,
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  release();
+  await stale;
+  await expect(
+    restarted.executeSearch("comic", "source", "manual", undefined, 1000, async () => {}),
+  ).rejects.toMatchObject({ code: "SOURCE_PROBE_BUSY" });
+  expect(restarted.snapshot("comic", "source").state).toBe("isolated");
+  finish();
+  await current;
+});
+
+it("启动后取消保留本级限频，不计失败；停用、删除与规则更新使旧结果失效", async () => {
+  record("PLUGIN_RATE_LIMITED");
+  now += 300_000;
+  const controller = new AbortController();
+  await quality.executeSearch("comic", "source", "probe", controller.signal, 1000, async () => {
+    controller.abort();
+    record("PLUGIN_TIMEOUT");
+  });
+  expect(quality.snapshot("comic", "source")).toMatchObject({
+    cooldownLevel: 1,
+    operations: [{ failureCount: 1 }],
+  });
+  expect(quality.plan("comic", [{ key: "source" }]).sources).toEqual([]);
+  await quality.executeSearch("comic", "source", "manual", undefined, 1000, async () => {
+    quality.setEnabled("comic", "source", false);
+    record();
+  });
+  await expect(execute("manual")).rejects.toMatchObject({ code: "SOURCE_NOT_LOADED" });
+  quality.setEnabled("comic", "source", true);
+  await quality.executeSearch("comic", "source", "manual", undefined, 1000, async () => {
+    quality.register("comic", "source", "v2");
+    record();
+  });
+  expect(quality.snapshot("comic", "source").operations).toEqual([]);
+  await quality.executeSearch("comic", "source", "manual", undefined, 1000, async () => {
+    quality.delete("comic", "source");
+    record();
+  });
+  expect(db.sourceQuality.get("comic", "source")).toBeUndefined();
+});
+
+it("Retry-After 即使人工尝试也不能绕过，取其与本级退避中较晚的时间", async () => {
+  await quality.executeSearch("comic", "source", "normal", undefined, 1000, async () => {
+    quality.rateLimited("3600");
+    record("PLUGIN_RATE_LIMITED");
+  });
+  expect(Date.parse(quality.snapshot("comic", "source").cooldownUntil!) - now).toBe(3_600_000);
+  await expect(execute("manual")).rejects.toMatchObject({ code: "SOURCE_ISOLATED" });
+  now += 3_600_000;
+  await execute("probe");
+  expect(quality.snapshot("comic", "source").state).toBe("recovering");
+});
+
+it("规则指纹忽略展示信息与字段顺序，同规则订阅更新保留隔离", async () => {
+  const { sourceFingerprint } = await import("@mansou/novel-engine");
+  const first = {
+    bookSourceUrl: "https://book.test",
+    bookSourceName: "旧名称",
+    searchUrl: "/search",
+    ruleSearch: { name: "a", bookList: ".book" },
+  };
+  const changedDisplay = {
+    ruleSearch: { bookList: ".book", name: "a" },
+    searchUrl: "/search",
+    bookSourceUrl: "https://book.test",
+    bookSourceName: "新名称",
+    enabled: false,
+    lastUpdateTime: 123,
+  };
+  expect(sourceFingerprint(first)).toBe(sourceFingerprint(changedDisplay));
+  expect(sourceFingerprint({ ...first, searchUrl: "/new-search" })).not.toBe(
+    sourceFingerprint(first),
+  );
+  record("PLUGIN_RATE_LIMITED");
+  quality.register("comic", "source", "v2", "v1");
+  expect(quality.snapshot("comic", "source").state).toBe("isolated");
+  quality.register("comic", "source", "v3");
+  expect(quality.snapshot("comic", "source").state).toBe("observing");
+});
+
+it("旧版退避记录升级后保持隔离，到期只允许探测", () => {
+  db.sourceQuality.update<any>("comic", "source", () => ({
+    version: "v1",
+    recentEvents: [],
+    operations: {
+      search: {
+        buckets: [],
+        consecutiveFailures: 12,
+        consecutiveSuccesses: 0,
+        cooldownLevel: 7,
+        cooldownUntil: now - 1,
+        lastFailureAt: now - 8 * 86_400_000,
+      },
+    },
+  }));
+  expect(quality.snapshot("comic", "source")).toMatchObject({
+    state: "isolated",
+    cooldownLevel: 7,
+  });
+  expect(quality.plan("comic", [{ key: "source" }]).sources[0].intent).toBe("probe");
+  // 旧实现首次成功会清空截止时间但保留退避等级，升级后仍须有自动探测入口。
+  db.sourceQuality.update<any>("comic", "source", (record) => {
+    delete record.operations.search.cooldownUntil;
+    record.operations.search.consecutiveSuccesses = 1;
+    record.operations.search.lastSuccessAt = now - 1;
+    return record;
+  });
+  expect(quality.plan("comic", [{ key: "source" }]).sources[0].intent).toBe("probe");
 });
