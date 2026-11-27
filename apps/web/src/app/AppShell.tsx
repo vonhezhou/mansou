@@ -113,9 +113,7 @@ export function AppShell(props: AppShellProps) {
           <Icon name="chevron" size={16} />
         </button>
         <div className="brand">
-          <div className="brand-mark">
-            <span>M</span>
-          </div>
+          <img className="brand-mark" src="/mansou.svg" alt="漫搜" width={34} height={34} />
           <div className="brand-copy">
             <strong>漫搜</strong>
             <span>MANSOU</span>
@@ -150,7 +148,7 @@ export function AppShell(props: AppShellProps) {
       <div className="workspace-frame">
         <header className="mobile-header">
           <div className="mobile-brand">
-            <span>M</span>
+            <img className="brand-mark" src="/mansou.svg" alt="" width={28} height={28} />
             <strong>漫搜</strong>
           </div>
           {themeButton}
