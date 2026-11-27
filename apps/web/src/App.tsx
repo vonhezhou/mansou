@@ -60,7 +60,7 @@ function Workspace({
     },
     [],
   );
-  const downloadsState = useDownloads(runWith);
+  const downloadsState = useDownloads(runWith, activeTab === "downloads");
   const novelDownloads = useNovelDownloads();
   const novelSources = useNovelSources();
   const sourcesState = useSources(

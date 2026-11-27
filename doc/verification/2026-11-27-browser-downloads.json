@@ -1,0 +1,151 @@
+{
+  "date": "2026-11-27",
+  "timezone": "Asia/Shanghai",
+  "browser": {
+    "name": "Microsoft Edge",
+    "version": "158.0.4370.45",
+    "headless": true,
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    }
+  },
+  "environment": {
+    "scope": "仅临时本地实例和离线漫画源，不使用现有书库或远程部署",
+    "waitAndFailure": "文件系统读取边界阻塞及一次性失败，未替换下载、打包或网页逻辑"
+  },
+  "passed": true,
+  "scenarios": [
+    {
+      "name": "one-click-and-wait",
+      "passed": true,
+      "downloadName": "Browser-wait.cbz"
+    },
+    {
+      "name": "failure-retry",
+      "passed": true,
+      "downloadName": "Browser-fail.cbz"
+    },
+    {
+      "name": "leave-download-page",
+      "passed": true,
+      "downloadsBefore": 2,
+      "downloadsAfter": 2,
+      "hash": "#search"
+    },
+    {
+      "name": "explicit-save-after-return",
+      "passed": true
+    },
+    {
+      "name": "browser-history-back",
+      "passed": true
+    },
+    {
+      "name": "navigate-away-from-site",
+      "passed": true
+    }
+  ],
+  "pageErrors": [],
+  "files": [
+    {
+      "name": "success.cbz",
+      "bytes": 1666,
+      "pages": 6,
+      "sha256": "b4f15c3466e5f5301ab9f6619a7c4c6bd298c31df790eba3f0480b08b82b9df0",
+      "chapterAndPageOrderVerified": true
+    },
+    {
+      "name": "retry.cbz",
+      "bytes": 1666,
+      "pages": 6,
+      "sha256": "d3211868c089f76cb3d4063c35ed5b55ae7587edebe6381c5bf89a3a4d330d29",
+      "chapterAndPageOrderVerified": true
+    }
+  ],
+  "regression": {
+    "before": {
+      "name": "leave-download-page",
+      "passed": false,
+      "downloadsBefore": 2,
+      "downloadsAfter": 3,
+      "hash": "#search"
+    },
+    "after": {
+      "name": "leave-download-page",
+      "passed": true,
+      "downloadsBefore": 2,
+      "downloadsAfter": 2,
+      "hash": "#search",
+      "fileRequestsBeforeReturning": 0
+    },
+    "rootCause": "下载 hook 位于持续挂载的工作台父组件，站内切页未触发卸载清理",
+    "fix": "关联当前下载页面活跃状态，切离中止轮询并抑制迟到自动保存，返回后需手动点击"
+  },
+  "screenshots": {
+    "waiting": "/private/tmp/mansou-browser-acceptance/01-waiting.webp",
+    "failure": "/private/tmp/mansou-browser-acceptance/03-failed.webp",
+    "leftPage": "/private/tmp/mansou-browser-acceptance/04-left-page.webp"
+  },
+  "validation": {
+    "webTests": {
+      "passed": 195,
+      "files": 35
+    },
+    "build": "passed",
+    "typecheck": "passed",
+    "lint": "passed"
+  },
+  "imageOptimization": [
+    {
+      "name": "01-waiting",
+      "original": {
+        "width": 1440,
+        "height": 1000,
+        "format": "png",
+        "bytes": 111062
+      },
+      "optimized": {
+        "width": 1280,
+        "height": 889,
+        "format": "webp",
+        "bytes": 30050
+      }
+    },
+    {
+      "name": "03-failed",
+      "original": {
+        "width": 1440,
+        "height": 1000,
+        "format": "png",
+        "bytes": 103249
+      },
+      "optimized": {
+        "width": 1280,
+        "height": 889,
+        "format": "webp",
+        "bytes": 27330
+      }
+    },
+    {
+      "name": "04-left-page",
+      "original": {
+        "width": 1440,
+        "height": 1000,
+        "format": "png",
+        "bytes": 103626
+      },
+      "optimized": {
+        "width": 1280,
+        "height": 889,
+        "format": "webp",
+        "bytes": 21500
+      }
+    }
+  ],
+  "notes": [
+    "内置浏览器连接超时后改用本机真实 Edge 独立无头会话。",
+    "未操作原有数据、账号、书库或远程部署。",
+    "截图原始 PNG 留在本地，模型检查与链接使用缩放压缩后的 WebP。"
+  ]
+}

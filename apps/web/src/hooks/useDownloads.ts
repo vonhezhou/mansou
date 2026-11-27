@@ -7,7 +7,7 @@ import { createDownloadSnapshotStore } from "../lib/downloadSnapshot.js";
 
 type RunWith = (setLoading: (value: boolean) => void, task: () => Promise<void>) => Promise<void>;
 
-export function useDownloads(runWith: RunWith) {
+export function useDownloads(runWith: RunWith, active = true) {
   // 高频快照由下载视图和计数各自订阅，避免推动整个 Workspace 重新渲染。
   const [snapshotStore] = useState(() => createDownloadSnapshotStore());
   const [downloadItems, setDownloadItems] = useState<Record<string, DownloadItemsPage>>({});
@@ -25,6 +25,14 @@ export function useDownloads(runWith: RunWith) {
   const cacheBusy = useRef(false);
   const exports = useRef(new Map<string, AbortController>());
   const mounted = useRef(true);
+  // hook 驻留于工作台，站内切页不会卸载；导航状态单独控制本次自动保存。
+  const activeView = useRef(active);
+  activeView.current = active;
+  useEffect(() => {
+    if (!active) {
+      for (const controller of exports.current.values()) controller.abort();
+    }
+  }, [active]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -108,6 +116,7 @@ export function useDownloads(runWith: RunWith) {
           try {
             await work();
           } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") return;
             setTaskErrors((current) => ({
               ...current,
               [taskId]: error instanceof Error ? error.message : String(error),
@@ -213,7 +222,7 @@ export function useDownloads(runWith: RunWith) {
       if (action === "rerun") await mansouApi.rerunDownload(task.id);
       if (action === "download-local") {
         if (!task.fileFormat) await prepareCbz(task.id);
-        if (!mounted.current) return;
+        if (!mounted.current || !activeView.current) return;
         const link = document.createElement("a");
         link.href = task.fileFormat
           ? mansouApi.downloadFileUrl(task.id)

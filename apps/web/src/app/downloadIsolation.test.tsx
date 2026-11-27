@@ -414,3 +414,55 @@ it("小说源数量在所有页面可见，包含停用源，并随删除、导�
   );
   expect(count()).toBe("0");
 });
+
+it("切离下载页面中止打包轮询，迟到的就绪响应不下载且返回后可以重试", async () => {
+  vi.useFakeTimers();
+  const completed = {
+    ...task("completed", 100),
+    artifacts: [
+      {
+        format: "cbz",
+        status: "preparing" as const,
+        name: "book.cbz",
+        url: "/api/v1/downloads/task/cbz",
+      },
+    ],
+  };
+  vi.spyOn(mansouApi, "exportDownloadCbz").mockResolvedValue(completed);
+  const replies: Array<(value: DownloadTask) => void> = [];
+  const poll = vi
+    .spyOn(mansouApi, "getDownload")
+    .mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<App />));
+    await snapshot("completed", 100);
+    await click('.sidebar [aria-label="下载任务"]');
+    const save = () =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent === "下载到本机",
+      )!;
+    await act(async () => save().click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(poll).toHaveBeenCalledOnce();
+    const signal = poll.mock.calls[0][1]!;
+    await click('.sidebar [aria-label="漫画搜索"]');
+    expect(signal.aborted).toBe(true);
+    await act(async () =>
+      replies[0]({ ...completed, artifacts: [{ ...completed.artifacts[0], status: "ready" }] }),
+    );
+    expect(download).not.toHaveBeenCalled();
+    await click('.sidebar [aria-label="下载任务"]');
+    expect(container.textContent).not.toContain("操作未完成");
+    vi.mocked(mansouApi.exportDownloadCbz).mockResolvedValue({
+      ...completed,
+      artifacts: [{ ...completed.artifacts[0], status: "ready" }],
+    });
+    await act(async () => save().click());
+    expect(download).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
