@@ -1,3 +1,5 @@
+import { useSourceCollapse } from "../../hooks/useSourceCollapse.js";
+import { SourceResultGroup } from "../search/SourceResultGroup.js";
 import { memo, useState } from "react";
 import type { NovelOrigin, NovelSearch } from "../../api/novels.js";
 import { AsyncImage } from "../../app/AsyncImage.js";
@@ -66,22 +68,23 @@ const SourceResults = memo(function SourceResults({
   source,
   busy,
   onOpen,
+  collapsed,
+  onToggle,
 }: {
   source: NovelSearch["sources"][number];
+  collapsed: boolean;
+  onToggle: (key: string) => void;
   busy: boolean;
   onOpen: Props["onOpen"];
 }) {
   return (
-    <section className="aggregate-source">
-      <header>
-        <div className="section-identity">
-          <span className="source-avatar" aria-hidden="true">
-            {source.sourceName.slice(0, 1)}
-          </span>
-          <h3>{source.sourceName}</h3>
-        </div>
-        <span className="muted">{`${source.books.length} 项`}</span>
-      </header>
+    <SourceResultGroup
+      sourceKey={source.sourceId}
+      sourceName={source.sourceName}
+      status={`${source.books.length} 项`}
+      collapsed={collapsed}
+      onToggle={onToggle}
+    >
       <div className="cards">
         {source.books.map((book) => {
           const origin: NovelOrigin = {
@@ -99,7 +102,7 @@ const SourceResults = memo(function SourceResults({
           );
         })}
       </div>
-    </section>
+    </SourceResultGroup>
   );
 });
 
@@ -113,6 +116,11 @@ export const NovelSearchResults = memo(function NovelSearchResults({
 }: Props) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [grouping, setGrouping] = useState<"grouped" | "flat">("grouped");
+  const groupedSources = result?.sources.filter((source) => source.status !== "error") ?? [];
+  const collapse = useSourceCollapse(
+    `${result?.keyword ?? ""}:${result?.page ?? 0}`,
+    groupedSources.map((source) => source.sourceId),
+  );
   const failed = result?.sources.filter((source) => source.status === "error") ?? [];
   const aggregate = (result?.totalSources ?? 0) > 1;
   return (
@@ -136,6 +144,11 @@ export const NovelSearchResults = memo(function NovelSearchResults({
           )}
         </div>
         <div className="result-view-controls">
+          {aggregate && grouping === "grouped" && groupedSources.length > 0 && (
+            <button className="secondary-button" onClick={collapse.toggleAll}>
+              {collapse.allCollapsed ? "全部展开" : "全部折叠"}
+            </button>
+          )}
           {aggregate && (
             <div className="segmented-control" role="group" aria-label="结果分组">
               {(["grouped", "flat"] as const).map((value) => (
@@ -232,7 +245,14 @@ export const NovelSearchResults = memo(function NovelSearchResults({
           {result.sources
             .filter((source) => source.status !== "error")
             .map((source) => (
-              <SourceResults key={source.sourceId} source={source} busy={busy} onOpen={onOpen} />
+              <SourceResults
+                key={source.sourceId}
+                source={source}
+                busy={busy}
+                onOpen={onOpen}
+                collapsed={collapse.isCollapsed(source.sourceId)}
+                onToggle={collapse.toggleSource}
+              />
             ))}
         </div>
       ) : (

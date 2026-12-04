@@ -46,8 +46,8 @@ export function saveSearchPreferences(preferences: SearchPreferences) {
   writeStored(preferencesKey, preferences);
 }
 
-export function readSearchHistory(): string[] {
-  const value = readStored(historyKey);
+export function readSearchHistory(kind: "comic" | "novel" = "comic"): string[] {
+  const value = readStored(kind === "novel" ? `${historyKey}:novel` : historyKey);
   return Array.isArray(value)
     ? [
         ...new Set(
@@ -60,8 +60,8 @@ export function readSearchHistory(): string[] {
     : [];
 }
 
-export function saveSearchHistory(history: string[]) {
-  writeStored(historyKey, history);
+export function saveSearchHistory(history: string[], kind: "comic" | "novel" = "comic") {
+  writeStored(kind === "novel" ? `${historyKey}:novel` : historyKey, history);
 }
 
 export function addSearchHistory(history: string[], keyword: string) {

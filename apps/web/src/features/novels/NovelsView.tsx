@@ -1,3 +1,8 @@
+import {
+  addSearchHistory,
+  readSearchHistory,
+  saveSearchHistory,
+} from "../../lib/searchPreferences.js";
 import { recordSourceInterest, rememberInterestDownload } from "../../lib/sourceInterest.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { novelApi, type NovelOrigin, type NovelSearch } from "../../api/novels.js";
@@ -26,6 +31,8 @@ export function NovelsView({
   const selection = useRef(0);
   const interestSession = useRef(0);
   const [includeIsolated, setIncludeIsolated] = useState(false);
+  const [searchHistory, setSearchHistory] = useState(() => readSearchHistory("novel"));
+  useEffect(() => saveSearchHistory(searchHistory, "novel"), [searchHistory]);
   const [keyword, setKeyword] = useState("");
   const [result, setResult] = useState<NovelSearch>();
   const [searching, setSearching] = useState(false);
@@ -69,6 +76,7 @@ export function NovelsView({
   const runSearch = useCallback(
     async (page: number, term: string) => {
       if (!term.trim()) return;
+      if (page === 1) setSearchHistory((current) => addSearchHistory(current, term));
       searchController.current?.abort();
       closeCatalog();
       const controller = new AbortController();
@@ -219,6 +227,11 @@ export function NovelsView({
           sourceKey=""
           sources={searchSources}
           keyword={keyword}
+          searchHistory={searchHistory}
+          onRemoveSearchHistory={(term) =>
+            setSearchHistory((current) => current.filter((item) => item !== term))
+          }
+          onClearSearchHistory={() => setSearchHistory([])}
           searchMode="aggregate"
           aggregateSourceKeys={aggregateIds}
           onKeywordChange={setKeyword}

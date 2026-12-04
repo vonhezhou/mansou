@@ -1,3 +1,5 @@
+import { useSourceCollapse } from "../../hooks/useSourceCollapse.js";
+import { SourceResultGroup } from "./SourceResultGroup.js";
 import { LoadingStatus } from "../../app/LoadingStatus.js";
 import { useState } from "react";
 import { Icon } from "../../app/Icon.js";
@@ -29,6 +31,11 @@ type SearchResultsProps = {
 
 export function SearchResults(props: SearchResultsProps) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const groupedSources = props.aggregatedResults.filter((item) => !item.skipped);
+  const collapse = useSourceCollapse(
+    props.keyword ?? "",
+    groupedSources.map((item) => item.sourceKey),
+  );
   const skippedSources = props.aggregatedResults.filter((item) => item.skipped);
   const executingSources = props.aggregatedResults.length - skippedSources.length;
   const failedSources = props.aggregatedResults.filter((item) => item.error);
@@ -68,6 +75,13 @@ export function SearchResults(props: SearchResultsProps) {
           )}
         </div>
         <div className="result-view-controls">
+          {props.searchMode === "aggregate" &&
+            props.aggregateResultLayout === "grouped" &&
+            groupedSources.length > 0 && (
+              <button className="secondary-button" onClick={collapse.toggleAll}>
+                {collapse.allCollapsed ? "全部展开" : "全部折叠"}
+              </button>
+            )}
           {props.searchMode === "aggregate" && props.hasSearched && (
             <div className="segmented-control" role="group" aria-label="结果分组">
               <button
@@ -256,25 +270,14 @@ export function SearchResults(props: SearchResultsProps) {
           {props.aggregatedResults
             .filter((item) => !item.skipped)
             .map((item) => (
-              <section className="aggregate-source" key={item.sourceKey}>
-                <header>
-                  <div className="section-identity">
-                    <span className="source-avatar" aria-hidden="true">
-                      {item.sourceName.slice(0, 1)}
-                    </span>
-                    <h3>{item.sourceName}</h3>
-                  </div>
-                  <span className="muted">
-                    {item.sourceKey}
-                    {props.pendingSourceKeys?.includes(item.sourceKey)
-                      ? " / 搜索中…"
-                      : item.cancelled
-                        ? " / 已停止"
-                        : item.error
-                          ? " / 搜索失败"
-                          : ` / ${item.result?.comics.length ?? 0} 项`}
-                  </span>
-                </header>
+              <SourceResultGroup
+                key={item.sourceKey}
+                sourceKey={item.sourceKey}
+                sourceName={item.sourceName}
+                collapsed={collapse.isCollapsed(item.sourceKey)}
+                onToggle={collapse.toggleSource}
+                status={`${item.sourceKey} / ${props.pendingSourceKeys?.includes(item.sourceKey) ? "搜索中…" : item.cancelled ? "已停止" : item.error ? "搜索失败" : `${item.result?.comics.length ?? 0} 项`}`}
+              >
                 {item.result?.comics.length ? (
                   <div className="cards">
                     {item.result.comics.map((comic) => (
@@ -289,7 +292,7 @@ export function SearchResults(props: SearchResultsProps) {
                     ))}
                   </div>
                 ) : null}
-              </section>
+              </SourceResultGroup>
             ))}
         </div>
       )}

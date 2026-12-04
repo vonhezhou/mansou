@@ -381,6 +381,13 @@ it.each(["关闭详情", "卸载页面", "加载失败", "Escape"])(
   },
 );
 it("固定搜索全部可用源，移除选择控件，翻页沿用原查询", async () => {
+  const stored = new Map<string, string>([
+    ["mansou:search-history:novel", JSON.stringify(["旧关键词"])],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const requests: Array<{ sourceIds?: string[]; keyword: string; page: number }> = [];
   const sources = [
@@ -468,6 +475,19 @@ it("固定搜索全部可用源，移除选择控件，翻页沿用原查询", a
     includeIsolated: false,
     preferences: expect.any(Object),
   });
+  expect(JSON.parse(stored.get("mansou:search-history:novel")!)).toEqual(["test", "旧关键词"]);
+  await act(async () => root!.render(<SearchHarness key="reload-history" />));
+  expect(container.querySelector(".search-history")?.textContent).toContain("test");
+  await act(async () => button("旧关键词").click());
+  expect(container.querySelector<HTMLInputElement>('[aria-label="书名或作者"]')!.value).toBe(
+    "旧关键词",
+  );
+  expect(requests).toHaveLength(2);
+  await act(async () => button("删除搜索历史：test").click());
+  expect(JSON.parse(stored.get("mansou:search-history:novel")!)).toEqual(["旧关键词"]);
+  await act(async () => button("清空历史").click());
+  await act(async () => root!.render(<SearchHarness key="reload-empty-history" />));
+  expect(container.querySelector(".search-history")).toBeNull();
 });
 
 it.each(["完成", "取消", "断开", "卸载"])(

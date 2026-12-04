@@ -79,3 +79,13 @@ it("keeps search usable when browser storage is blocked", () => {
   expect(() => saveSearchHistory(["a"])).not.toThrow();
   expect(() => saveSearchPreferences({ sourceKey: "a", searchMode: "single" })).not.toThrow();
 });
+
+it("分别持久化漫画与小说历史，清空一类不影响另一类", () => {
+  saveSearchHistory(["漫画"]);
+  saveSearchHistory(["小说"], "novel");
+  expect(readSearchHistory()).toEqual(["漫画"]);
+  expect(readSearchHistory("novel")).toEqual(["小说"]);
+  saveSearchHistory([], "novel");
+  expect(readSearchHistory("novel")).toEqual([]);
+  expect(readSearchHistory()).toEqual(["漫画"]);
+});

@@ -1265,3 +1265,38 @@ button.recommendation-term:hover:not(:disabled) {
 .source-settings-panel .source-operation-status:empty {
   display: none;
 }
+
+.source-result-heading {
+  flex: 1;
+  min-width: 0;
+}
+.source-result-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.source-result-toggle .section-identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-result-chevron {
+  display: flex;
+  flex-shrink: 0;
+}
+.source-result-chevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+.source-result-toggle:hover:not(:disabled) {
+  background: var(--color-bg);
+}
