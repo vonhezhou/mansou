@@ -127,7 +127,11 @@ it("keeps the source operation visible until both mutation and source refresh fi
 });
 
 it("clears the source operation when installation fails", async () => {
-  vi.spyOn(mansouApi, "installSource").mockRejectedValue(new Error("安装失败"));
+  vi.spyOn(mansouApi, "streamSourceBatch").mockImplementation(async (sources, _action, onEvent) => {
+    const result = { source: sources[0], ok: false, error: "安装失败" };
+    await onEvent({ type: "result", result });
+    return { results: [result] };
+  });
   const afterInstall = vi.fn();
   await act(async () => {
     await expect(state.installSource("example.js", afterInstall)).rejects.toThrow("安装失败");
@@ -271,8 +275,13 @@ it("并行安装不同源，只对同一个源去重，完成一个不会清除�
   const a = deferred<void>();
   const b = deferred<void>();
   const install = vi
-    .spyOn(mansouApi, "installSource")
-    .mockImplementation((source) => (source.startsWith("default:a") ? a.promise : b.promise));
+    .spyOn(mansouApi, "streamSourceBatch")
+    .mockImplementation(async (sources, _action, onEvent) => {
+      await (sources[0].startsWith("default:a") ? a.promise : b.promise);
+      const result = { source: sources[0], ok: true };
+      await onEvent({ type: "result", result });
+      return { results: [result] };
+    });
   const refresh = vi.fn().mockResolvedValue(undefined);
   let first!: Promise<void>;
   let second!: Promise<void>;
@@ -314,4 +323,105 @@ it("并发安装触发的旧刷新不能覆盖较新源列表或调用方的聚�
     expect(await first).toEqual([...installed, { key: "new", name: "New", hasSearch: true }]);
   });
   expect(state.sources.map((source) => source.key)).toEqual(["mock", "new"]);
+});
+
+it("整批未结束前就显示逐源阶段、完成结果并刷新数量，成功和失败状态保留", async () => {
+  const done = deferred<{ results: Array<{ source: string; ok: boolean; error?: string }> }>();
+  let emit!: Parameters<typeof mansouApi.streamSourceBatch>[2];
+  vi.spyOn(mansouApi, "streamSourceBatch").mockImplementation((_sources, _action, receive) => {
+    emit = receive;
+    return done.promise;
+  });
+  await act(async () =>
+    state.setAvailableSources([
+      { key: "default:a", installId: "default:a#a.js", name: "快源" },
+      { key: "default:b", installId: "default:b#b.js", name: "慢源" },
+    ]),
+  );
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  let batch!: Promise<unknown>;
+  await act(async () => {
+    batch = state.batchSources(["default:a#a.js", "default:b#b.js"], "install", refresh);
+  });
+  expect(state.installTasks.map((task) => task.stage)).toEqual(["queued", "queued"]);
+  await act(async () => {
+    await emit({ type: "progress", source: "default:b#b.js", stage: "downloading" });
+    await emit({ type: "result", result: { source: "default:a#a.js", ok: true } });
+  });
+  expect(state.installTasks.map((task) => [task.name, task.stage])).toEqual([
+    ["快源", "succeeded"],
+    ["慢源", "downloading"],
+  ]);
+  expect(state.installingSources).toEqual(["default:b"]);
+  expect(refresh).toHaveBeenCalledOnce();
+  await act(async () => {
+    await emit({
+      type: "result",
+      result: { source: "default:b#b.js", ok: false, error: "下载失败" },
+    });
+    done.resolve({
+      results: [
+        { source: "default:a#a.js", ok: true },
+        { source: "default:b#b.js", ok: false, error: "下载失败" },
+      ],
+    });
+    await batch;
+  });
+  expect(state.installingSources).toEqual([]);
+  expect(state.installTasks[1]).toMatchObject({ stage: "failed", error: "下载失败" });
+  expect(state.installTasks[0].stage).toBe("succeeded");
+});
+
+it("断流保留已完成结果，只将未返回结果的源标为待确认并核对列表", async () => {
+  vi.spyOn(mansouApi, "streamSourceBatch").mockImplementation(async (sources, _action, receive) => {
+    await receive({ type: "result", result: { source: sources[0], ok: true } });
+    throw new Error("进度连接中断");
+  });
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  await act(async () => {
+    await expect(state.batchSources(["a", "b"], "install", refresh)).rejects.toThrow("连接中断");
+  });
+  expect(state.installTasks.map((task) => task.stage)).toEqual(["succeeded", "unknown"]);
+  expect(state.installingSources).toEqual([]);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it("列表刷新失败不把已经成功的安装标记为失败", async () => {
+  vi.spyOn(mansouApi, "streamSourceBatch").mockImplementation(async (sources, _action, receive) => {
+    const result = { source: sources[0], ok: true };
+    await receive({ type: "result", result });
+    return { results: [result] };
+  });
+  await act(async () => {
+    await state.batchSources(["a"], "install", async () => {
+      throw new Error("列表暂不可用");
+    });
+  });
+  expect(state.installTasks[0]).toMatchObject({ stage: "succeeded", refreshError: "列表暂不可用" });
+  expect(state.installingSources).toEqual([]);
+});
+
+it("同键的另一个脚本版本失败时，不提前解除仍在安装源的锁定", async () => {
+  const done = deferred<{ results: Array<{ source: string; ok: boolean; error?: string }> }>();
+  let receive!: Parameters<typeof mansouApi.streamSourceBatch>[2];
+  vi.spyOn(mansouApi, "streamSourceBatch").mockImplementation((_sources, _action, onEvent) => {
+    receive = onEvent;
+    return done.promise;
+  });
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  let work!: Promise<unknown>;
+  await act(async () => {
+    work = state.batchSources(["a#one", "a#two"], "install", refresh);
+  });
+  const rejected = { source: "a#two", ok: false, error: "另一个版本正在安装" };
+  await act(async () => {
+    await receive({ type: "result", result: rejected });
+  });
+  expect(state.installingSources).toEqual(["a"]);
+  await act(async () => {
+    await receive({ type: "result", result: { source: "a#one", ok: true } });
+    done.resolve({ results: [{ source: "a#one", ok: true }, rejected] });
+    await work;
+  });
+  expect(state.installingSources).toEqual([]);
 });

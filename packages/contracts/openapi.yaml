@@ -249,46 +249,23 @@ paths:
       tags:
         - sources
       summary: 批量安装、启用、停用或卸载漫画源，逐项返回结果
-      description: 安装操作使用仓库条目的 installId 或源 key，其他操作使用已安装源 key。相同标识去重；最多四项并行下载，激活与落库串行提交。
+      description: 安装使用 installId 或源 key，其他操作使用已安装源 key。设置 Accept 为 application/x-ndjson 可逐项接收真实安装阶段、结果及完成事件；连接断开后已开始的安装继续执行。默认返回 JSON 汇总。单批最多四项并行下载，激活与落库串行提交。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [sources, action]
-              properties:
-                sources:
-                  type: array
-                  minItems: 1
-                  maxItems: 2000
-                  items:
-                    type: string
-                    minLength: 1
-                action:
-                  type: string
-                  enum: [install, enable, disable, uninstall]
+              $ref: "#/components/schemas/SourceBatchRequest"
       responses:
         "200":
-          description: 每个唯一源的操作结果；部分失败不影响其他源
+          description: 部分失败不影响其他源；流式响应每行一个事件，空行为心跳，complete 表示整批结束
           content:
             application/json:
               schema:
-                type: object
-                required: [results]
-                properties:
-                  results:
-                    type: array
-                    items:
-                      type: object
-                      required: [source, ok]
-                      properties:
-                        source:
-                          type: string
-                        ok:
-                          type: boolean
-                        error:
-                          type: string
+                $ref: "#/components/schemas/SourceBatchResult"
+            application/x-ndjson:
+              schema:
+                $ref: "#/components/schemas/SourceBatchEvent"
         "400":
           $ref: "#/components/responses/Error"
   /api/v1/sources/reload:
@@ -2793,6 +2770,81 @@ components:
         skipped:
           type: array
           items: { $ref: "#/components/schemas/SearchSkippedSource" }
+    SourceBatchRequest:
+      type: object
+      required: [sources, action]
+      properties:
+        sources:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            type: string
+            minLength: 1
+        action:
+          type: string
+          enum: [install, enable, disable, uninstall]
+    SourceBatchItem:
+      type: object
+      required: [source, ok]
+      properties:
+        source:
+          type: string
+        ok:
+          type: boolean
+        error:
+          type: string
+    SourceBatchResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceBatchItem"
+    SourceInstallStage:
+      type: string
+      enum: [queued, index, downloading, waiting, activating, applying]
+    SourceBatchEvent:
+      oneOf:
+        - type: object
+          required: [type, sources]
+          properties:
+            type:
+              type: string
+              enum: [start]
+            sources:
+              type: array
+              items:
+                type: string
+        - type: object
+          required: [type, source, stage]
+          properties:
+            type:
+              type: string
+              enum: [progress]
+            source:
+              type: string
+            stage:
+              $ref: "#/components/schemas/SourceInstallStage"
+        - type: object
+          required: [type, result]
+          properties:
+            type:
+              type: string
+              enum: [result]
+            result:
+              $ref: "#/components/schemas/SourceBatchItem"
+        - type: object
+          required: [type, results]
+          properties:
+            type:
+              type: string
+              enum: [complete]
+            results:
+              type: array
+              items:
+                $ref: "#/components/schemas/SourceBatchItem"
     SourceMetadata:
       type: object
       properties:

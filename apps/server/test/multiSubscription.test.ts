@@ -1,3 +1,4 @@
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -319,4 +320,119 @@ it("关闭等待下载结束并拒绝继续提交安装，不重新加载已关�
   release();
   await Promise.all([failure, closing]);
   await expect(service.install(b)).rejects.toThrow("正在关闭");
+});
+
+it("真实 HTTP 批量流在慢源结束前交付快源结果，并返回真实阶段和部分失败", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  beforeFetch = async (url) => {
+    if (url.hostname === "b.example" && url.pathname.endsWith("shared.js")) await gate;
+  };
+  badScript = true;
+  const app = Fastify();
+  await registerSourceRoutes(app, { repository, sources: service });
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const response = await fetch(`${address}/sources/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+      body: JSON.stringify({ sources: [a, b], action: "install" }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+    reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    const events: any[] = [];
+    let pending = "";
+    const next = async () => {
+      const chunk = await reader!.read();
+      pending += decoder.decode(chunk.value, { stream: !chunk.done });
+      let end: number;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (line.trim()) events.push(JSON.parse(line));
+      }
+      return chunk.done;
+    };
+    while (!events.some((event) => event.type === "result" && event.result.source === a))
+      expect(await next()).toBe(false);
+    expect(events.some((event) => event.type === "complete")).toBe(false);
+    expect(
+      events
+        .filter((event) => event.type === "progress" && event.source === a)
+        .map((event) => event.stage),
+    ).toEqual(["queued", "index", "downloading", "waiting", "activating"]);
+    expect(events.find((event) => event.type === "result").result).toEqual({ source: a, ok: true });
+    release();
+    while (!(await next())) {
+      /* 读取剩余真实 HTTP 事件直到响应结束。 */
+    }
+    const complete = events.at(-1);
+    expect(complete.type).toBe("complete");
+    expect(complete.results.map((item: { ok: boolean }) => item.ok)).toEqual([true, false]);
+    expect(complete.results[1].error).toContain("key");
+  } finally {
+    release();
+    await reader?.cancel();
+    await app.close();
+  }
+});
+
+it("进度客户端断开不把已经开始的安装回滚或误判失败", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  let closed!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const downloading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const disconnected = new Promise<void>((resolve) => {
+    closed = resolve;
+  });
+  beforeFetch = async (url) => {
+    if (url.hostname === "b.example" && url.pathname.endsWith("shared.js")) {
+      started();
+      await gate;
+    }
+  };
+  const app = Fastify();
+  app.addHook("onRequest", async (_request, reply) => {
+    reply.raw.once("close", closed);
+  });
+  await registerSourceRoutes(app, { repository, sources: service });
+  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  // 精确断开这次请求，不让 fetch 连接池预先建立的备用连接干扰测试清理。
+  const client = httpRequest(`${address}/sources/batch`, {
+    method: "POST",
+    agent: false,
+    headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+  });
+  try {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      client.once("response", resolve);
+      client.once("error", reject);
+      client.end(JSON.stringify({ sources: [b], action: "install" }));
+    });
+    response.on("error", () => {
+      /* 此测试主动断开响应。 */
+    });
+    response.resume();
+    await downloading;
+    const installation = service.install(b);
+    client.destroy();
+    await disconnected;
+    release();
+    await installation;
+    expect(service.list().some((source) => source.key === b)).toBe(true);
+  } finally {
+    release();
+    client.destroy();
+    await app.close();
+  }
 });

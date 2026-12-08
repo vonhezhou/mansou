@@ -1300,3 +1300,43 @@ button.recommendation-term:hover:not(:disabled) {
 .source-result-toggle:hover:not(:disabled) {
   background: var(--color-bg);
 }
+
+.source-install-activity {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.source-install-activity > .source-actions {
+  justify-content: space-between;
+}
+.source-install-activity progress {
+  width: 100%;
+  accent-color: var(--color-primary);
+}
+.source-install-activity summary {
+  cursor: pointer;
+  margin-top: 12px;
+}
+.source-install-tasks {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.source-install-tasks li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+.source-install-task-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.source-install-tasks p {
+  margin: 8px 0;
+}

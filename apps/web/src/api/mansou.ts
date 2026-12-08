@@ -1,3 +1,4 @@
+import { streamSourceBatch } from "./sourceBatch.js";
 import type { operations, components } from "@mansou/contracts";
 import { api, apiBase } from "./client.js";
 import type {
@@ -68,6 +69,7 @@ export const mansouApi = {
   listSourceMetadata: (signal?: AbortSignal) =>
     api<SourceMetadata[]>("/sources/metadata", { signal }),
   listAvailableSources: () => api<RepositorySource[]>("/sources/available"),
+  streamSourceBatch,
   batchSources: (sources: string[], action: "install" | "enable" | "disable" | "uninstall") =>
     api<operations["batchSources"]["responses"][200]["content"]["application/json"]>(
       "/sources/batch",

@@ -50,7 +50,7 @@ export function useSourceSelection(
       setSelected((old) => new Set([...old].filter((id) => !succeeded.has(id))));
       const failures = results.filter((item) => !item.ok);
       setNotice(
-        `${labels[action]}成功 ${succeeded.size} 个，失败 ${failures.length} 个${failures.length ? `：${failures.map((item) => `${item.source}：${item.error}`).join("；")}` : ""}`,
+        `${labels[action]}成功 ${succeeded.size} 个，失败 ${failures.length} 个${failures.length ? `：${[...new Set(failures.map((item) => item.error ?? "操作失败"))].join("；")}` : ""}`,
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));

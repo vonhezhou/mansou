@@ -217,7 +217,7 @@ export interface paths {
     put?: never;
     /**
      * 批量安装、启用、停用或卸载漫画源，逐项返回结果
-     * @description 安装操作使用仓库条目的 installId 或源 key，其他操作使用已安装源 key。相同标识去重；最多四项并行下载，激活与落库串行提交。
+     * @description 安装使用 installId 或源 key，其他操作使用已安装源 key。设置 Accept 为 application/x-ndjson 可逐项接收真实安装阶段、结果及完成事件；连接断开后已开始的安装继续执行。默认返回 JSON 汇总。单批最多四项并行下载，激活与落库串行提交。
      */
     post: operations["batchSources"];
     delete?: never;
@@ -1590,6 +1590,43 @@ export interface components {
       }[];
       skipped: components["schemas"]["SearchSkippedSource"][];
     };
+    SourceBatchRequest: {
+      sources: string[];
+      /** @enum {string} */
+      action: "install" | "enable" | "disable" | "uninstall";
+    };
+    SourceBatchItem: {
+      source: string;
+      ok: boolean;
+      error?: string;
+    };
+    SourceBatchResult: {
+      results: components["schemas"]["SourceBatchItem"][];
+    };
+    /** @enum {string} */
+    SourceInstallStage: "queued" | "index" | "downloading" | "waiting" | "activating" | "applying";
+    SourceBatchEvent:
+      | {
+          /** @enum {string} */
+          type: "start";
+          sources: string[];
+        }
+      | {
+          /** @enum {string} */
+          type: "progress";
+          source: string;
+          stage: components["schemas"]["SourceInstallStage"];
+        }
+      | {
+          /** @enum {string} */
+          type: "result";
+          result: components["schemas"]["SourceBatchItem"];
+        }
+      | {
+          /** @enum {string} */
+          type: "complete";
+          results: components["schemas"]["SourceBatchItem"][];
+        };
     SourceMetadata: {
       quality?: components["schemas"]["SourceQuality"];
       favorite?: boolean;
@@ -2526,27 +2563,18 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": {
-          sources: string[];
-          /** @enum {string} */
-          action: "install" | "enable" | "disable" | "uninstall";
-        };
+        "application/json": components["schemas"]["SourceBatchRequest"];
       };
     };
     responses: {
-      /** @description 每个唯一源的操作结果；部分失败不影响其他源 */
+      /** @description 部分失败不影响其他源；流式响应每行一个事件，空行为心跳，complete 表示整批结束 */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            results: {
-              source: string;
-              ok: boolean;
-              error?: string;
-            }[];
-          };
+          "application/json": components["schemas"]["SourceBatchResult"];
+          "application/x-ndjson": components["schemas"]["SourceBatchEvent"];
         };
       };
       400: components["responses"]["Error"];

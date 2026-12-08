@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { RouteContext } from "./types.js";
@@ -17,14 +18,54 @@ export async function registerSourceRoutes(
     return context.sources.install(body.source);
   });
 
-  app.post("/sources/batch", async (request) => {
+  app.post("/sources/batch", async (request, reply) => {
     const body = z
       .object({
         sources: z.array(z.string().min(1)).min(1).max(2000),
         action: z.enum(["install", "enable", "disable", "uninstall"]),
       })
       .parse(request.body);
-    return context.sources.batch(body.sources, body.action);
+    if (!request.headers.accept?.includes("application/x-ndjson"))
+      return context.sources.batch(body.sources, body.action);
+    return withCancellation(reply, async (signal) => {
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "cache-control": "no-store",
+        "x-accel-buffering": "no",
+      });
+      let writes = Promise.resolve();
+      const send = (event: import("../types/source.js").SourceBatchEvent) => {
+        const sent = writes
+          .then(async () => {
+            if (signal.aborted || reply.raw.writableEnded || reply.raw.destroyed) return;
+            if (!reply.raw.write(`${JSON.stringify(event)}\n`))
+              await once(reply.raw, "drain", { signal });
+          })
+          .catch((error) => {
+            if (!signal.aborted) throw error;
+          });
+        writes = sent.catch(() => {});
+        return sent;
+      };
+      const heartbeat = setInterval(() => {
+        if (
+          !signal.aborted &&
+          !reply.raw.writableEnded &&
+          !reply.raw.destroyed &&
+          !reply.raw.writableNeedDrain
+        )
+          reply.raw.write("\n");
+      }, 15000);
+      try {
+        await context.sources.batch(body.sources, body.action, send);
+      } catch (error) {
+        request.log.error({ err: error }, "Source batch stream failed");
+      } finally {
+        clearInterval(heartbeat);
+        reply.raw.end();
+      }
+    });
   });
 
   app.post("/sources/reload", async () => ({ loaded: await context.sources.loadInstalled() }));

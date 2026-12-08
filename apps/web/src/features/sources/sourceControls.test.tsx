@@ -614,3 +614,42 @@ it("已安装漫画源支持批量启停，卸载确认数量并保留失败项"
   expect(container.querySelector<HTMLInputElement>('[aria-label="选择 Z"]')!.checked).toBe(true);
   expect(container.textContent).toContain("内置源可停用");
 });
+
+it("安装弹窗同步显示完成数、逐源阶段、失败原因和重试，已安装卡片即时更新", async () => {
+  const retry = vi.fn();
+  await render(
+    <SourceRepositoryPanel
+      busy={false}
+      installingSources={["b"]}
+      installTasks={[
+        { source: "a", name: "快源", stage: "succeeded" },
+        { source: "b", name: "慢源", stage: "downloading" },
+        { source: "c", name: "失败源", stage: "failed", error: "下载失败 503" },
+      ]}
+      availableSources={[
+        { key: "a", name: "快源" },
+        { key: "b", name: "慢源" },
+        { key: "c", name: "失败源" },
+      ]}
+      sourceMetadata={[{ key: "a", name: "快源", enabled: true }]}
+      onInstallSource={retry}
+      onRefreshRepository={vi.fn()}
+      onReloadSources={vi.fn()}
+    />,
+  );
+  const activity = container.querySelector('[aria-label="漫画源安装进度"]')!;
+  expect(activity.textContent).toContain("已完成 2 / 3 个，成功 1 个，失败 1 个");
+  expect(activity.textContent).toContain("下载源文件…");
+  expect(activity.textContent).toContain("下载失败 503");
+  expect(container.textContent).toContain("已安装 1 个，已启用 1 个");
+  expect(container.querySelector(".repository-source-card .source-enabled")?.textContent).toBe(
+    "已安装",
+  );
+  expect(container.querySelector<HTMLProgressElement>("progress")!.value).toBe(2);
+  await act(async () =>
+    [...activity.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "重试安装 失败源")!
+      .click(),
+  );
+  expect(retry).toHaveBeenCalledWith("c");
+});

@@ -1,11 +1,19 @@
 import { useState } from "react";
 import type { RepositorySource, SourceMetadata } from "../../types.js";
+import {
+  SourceInstallActivity,
+  installStageLabels,
+  isInstallFinished,
+} from "./SourceInstallActivity.js";
 import { useSourceSelection } from "./useSourceSelection.js";
-import type { SourceBatchHandler, SourceOperation } from "./types.js";
+import type { SourceBatchHandler, SourceOperation, SourceInstallTask } from "./types.js";
 
 type SourceRepositoryPanelProps = {
   busy: boolean;
   installingSources?: string[];
+  installTasks?: SourceInstallTask[];
+  onClearInstallHistory?: () => void;
+  onRefreshInstallStatus?: () => void;
   onBatchSources?: SourceBatchHandler;
   operation?: SourceOperation | null;
   availableSources: RepositorySource[];
@@ -81,6 +89,16 @@ export function SourceRepositoryPanel(props: SourceRepositoryPanelProps) {
           </button>
         </div>
       </div>
+      <SourceInstallActivity
+        tasks={props.installTasks ?? []}
+        onRetry={props.onInstallSource}
+        onClear={props.onClearInstallHistory}
+        onRefresh={props.onRefreshInstallStatus}
+      />
+      <p className="muted">
+        已安装 {props.sourceMetadata.length} 个，已启用{" "}
+        {props.sourceMetadata.filter((source) => Boolean(source.enabled)).length} 个。
+      </p>
       <div className="repository-filters">
         <label>
           订阅
@@ -122,6 +140,11 @@ export function SourceRepositoryPanel(props: SourceRepositoryPanelProps) {
           .filter((source) => selection.visible.has(identifierOf(source)))
           .map((source) => {
             const identifier = identifierOf(source);
+            const task =
+              props.installTasks?.find((task) => task.source === identifier) ??
+              props.installTasks?.find(
+                (task) => task.source.split("#")[0] === source.key && !isInstallFinished(task),
+              );
             const installed = !!source.key && installedKeys.has(source.key);
             const installing =
               props.installingSources?.includes((source.key ?? identifier).split("#")[0]) ||
@@ -154,11 +177,21 @@ export function SourceRepositoryPanel(props: SourceRepositoryPanelProps) {
                     disabled={props.busy || installing}
                     onClick={() => props.onInstallSource(identifier)}
                   >
-                    {installing ? "安装中…" : installed ? "重新安装" : "安装"}
+                    {installing
+                      ? "安装中…"
+                      : task?.stage === "failed"
+                        ? "重试安装"
+                        : installed
+                          ? "重新安装"
+                          : "安装"}
                   </button>
                 </div>
                 <span className="repository-card-status" role="status">
-                  {installing ? "正在安装漫画源…" : ""}
+                  {task
+                    ? `${installStageLabels[task.stage]}${task.error ? `：${task.error}` : ""}`
+                    : installing
+                      ? "正在安装漫画源…"
+                      : ""}
                 </span>
               </article>
             );

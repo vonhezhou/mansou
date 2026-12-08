@@ -6,6 +6,7 @@ import { Icon } from "../../app/Icon.js";
 import { CurrentSourcePanel } from "./CurrentSourcePanel.js";
 import { InstalledSourcesList } from "./InstalledSourcesList.js";
 import { SubscriptionSettings } from "./SubscriptionSettings.js";
+import { SourceInstallActivity } from "./SourceInstallActivity.js";
 import { SourceRepositoryPanel } from "./SourceRepositoryPanel.js";
 import type { SourcesViewProps } from "./types.js";
 
@@ -54,6 +55,14 @@ export function SourcesView(props: SourcesViewProps) {
           <LoadingStatus label={props.operation.label} />
         </div>
       )}
+      {!repositoryOpen && (
+        <SourceInstallActivity
+          tasks={props.installTasks ?? []}
+          onRetry={props.onInstallSource}
+          onClear={props.onClearInstallHistory}
+          onRefresh={props.onRefreshInstallStatus}
+        />
+      )}
       {repositoryOpen && (
         <AppDialog title="安装漫画源" wide onClose={() => setRepositoryOpen(false)}>
           {props.error && (
@@ -65,6 +74,9 @@ export function SourcesView(props: SourcesViewProps) {
             busy={props.busy}
             operation={props.operation}
             installingSources={props.installingSources}
+            installTasks={props.installTasks}
+            onClearInstallHistory={props.onClearInstallHistory}
+            onRefreshInstallStatus={props.onRefreshInstallStatus}
             onBatchSources={props.onBatchSources}
             availableSources={props.availableSources}
             sourceMetadata={props.sourceMetadata}

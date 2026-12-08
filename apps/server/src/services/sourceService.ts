@@ -1,3 +1,4 @@
+import type { SourceInstallStage, SourceProgress, SourceBatchEvent } from "../types/source.js";
 import path from "node:path";
 import { parseSourceKey } from "@mansou/core";
 import { AppError } from "../errors.js";
@@ -19,7 +20,15 @@ import { ZLIBRARY_KEY } from "../sources/zlibrary/client.js";
 export class SourceService implements SourceRegistry {
   private pending: Promise<unknown> = Promise.resolve();
   private closing = false;
-  private installations = new Map<string, { reference: string; promise: Promise<unknown> }>();
+  private installations = new Map<
+    string,
+    {
+      reference: string;
+      promise: Promise<unknown>;
+      stage: SourceInstallStage;
+      listeners: Set<SourceProgress>;
+    }
+  >();
   private reloadPromise?: Promise<Array<SourceMetadata & { filePath: string }>>;
   constructor(
     private readonly manager: PluginManager,
@@ -100,24 +109,51 @@ export class SourceService implements SourceRegistry {
     }
     return loaded;
   }
-  install(source: string) {
+  install(source: string, onProgress?: SourceProgress) {
     if (this.closing) return Promise.reject(new AppError("APP_CLOSING", "服务正在关闭"));
     const key = source.split("#")[0];
     const pending = this.installations.get(key);
-    if (pending)
-      return pending.reference === source
-        ? pending.promise
-        : Promise.reject(new AppError("SOURCE_BUSY", "该漫画源的另一个脚本版本正在安装"));
-    const result = this.prepareInstallation(source).finally(() => this.installations.delete(key));
-    this.installations.set(key, { reference: source, promise: result });
+    if (pending) {
+      if (pending.reference !== source)
+        return Promise.reject(new AppError("SOURCE_BUSY", "该漫画源的另一个脚本版本正在安装"));
+      if (onProgress) {
+        pending.listeners.add(onProgress);
+        void Promise.resolve()
+          .then(() => onProgress(pending.stage))
+          .catch(() => {});
+      }
+      return pending.promise;
+    }
+    const listeners = new Set<SourceProgress>(onProgress ? [onProgress] : []);
+    const report: SourceProgress = async (stage) => {
+      const current = this.installations.get(key);
+      if (current) current.stage = stage;
+      // 进度连接异常不回滚正在执行的安装；同源请求共享真实阶段。
+      await Promise.all(
+        [...listeners].map((listener) =>
+          Promise.resolve()
+            .then(() => listener(stage))
+            .catch(() => {}),
+        ),
+      );
+    };
+    const result = this.prepareInstallation(source, report).finally(() =>
+      this.installations.delete(key),
+    );
+    this.installations.set(key, { reference: source, promise: result, stage: "index", listeners });
     return result;
   }
-  private async prepareInstallation(source: string) {
+  private async prepareInstallation(source: string, report: SourceProgress) {
     const commit = await this.repository.prepareInstall(
       source,
       this.storage.getSource(source.split("#")[0])?.script_url,
+      report,
     );
-    return this.mutate(() => this.installSource(commit));
+    await report("waiting");
+    return this.mutate(async () => {
+      void report("activating");
+      return this.installSource(commit);
+    });
   }
   private async installSource(
     commit: Awaited<ReturnType<SourceRepositoryService["prepareInstall"]>>,
@@ -142,19 +178,34 @@ export class SourceService implements SourceRegistry {
     if (metadata?.enabled === 0) await this.manager.unload(loaded.key);
     return { installed, loaded: { key: loaded.key, name: loaded.name, version: loaded.version } };
   }
-  async batch(sources: string[], action: "install" | "enable" | "disable" | "uninstall") {
+  async batch(
+    sources: string[],
+    action: "install" | "enable" | "disable" | "uninstall",
+    onEvent?: (event: SourceBatchEvent) => void | Promise<void>,
+  ) {
     const items = [...new Set(sources)];
     const results: Array<{ source: string; ok: boolean; error?: string }> = new Array(items.length);
+    const emit = async (event: SourceBatchEvent) => {
+      await onEvent?.(event);
+    };
+    await emit({ type: "start", sources: items });
+    for (const source of items) await emit({ type: "progress", source, stage: "queued" });
     let cursor = 0;
     const worker = async () => {
       while (cursor < items.length) {
         const index = cursor++;
         const source = items[index];
         try {
-          if (action === "install") await this.install(source);
-          else if (action === "uninstall") await this.uninstall(source);
-          else if (!(await this.setEnabled(source, action === "enable")))
-            throw new AppError("SOURCE_NOT_FOUND", "漫画源不存在");
+          if (action === "install")
+            await this.install(source, (stage) => emit({ type: "progress", source, stage }));
+          else if (action === "uninstall") {
+            await emit({ type: "progress", source, stage: "applying" });
+            await this.uninstall(source);
+          } else {
+            await emit({ type: "progress", source, stage: "applying" });
+            if (!(await this.setEnabled(source, action === "enable")))
+              throw new AppError("SOURCE_NOT_FOUND", "漫画源不存在");
+          }
           results[index] = { source, ok: true };
         } catch (error) {
           results[index] = {
@@ -163,9 +214,11 @@ export class SourceService implements SourceRegistry {
             error: error instanceof Error ? error.message : String(error),
           };
         }
+        await emit({ type: "result", result: results[index] });
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
+    await emit({ type: "complete", results });
     return { results };
   }
   setEnabled(key: string, enabled: boolean) {

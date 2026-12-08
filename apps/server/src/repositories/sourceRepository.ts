@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import crypto from "node:crypto";
 import type { AppConfig } from "../config/config.js";
 import type { AppPaths } from "../storage/paths.js";
-import type { RepositorySource } from "../types/source.js";
+import type { RepositorySource, SourceProgress } from "../types/source.js";
 import { ensureDir, readJson, writeJson } from "../utils/fs.js";
 
 type SubscriptionSettings = { name: string; url: string; cdnBaseUrl: string; enabled?: boolean };
@@ -231,7 +231,12 @@ export class SourceRepositoryService {
     return (await this.prepareInstall(reference, installedScriptUrl))(activate);
   }
 
-  async prepareInstall(reference: string, installedScriptUrl?: string | null) {
+  async prepareInstall(
+    reference: string,
+    installedScriptUrl?: string | null,
+    onProgress?: SourceProgress,
+  ) {
+    await onProgress?.("index");
     const [sourceKey, variant] = reference.split("#");
     const identity = parseSourceKey(sourceKey);
     if (!identity) throw new AppError("SOURCE_NOT_FOUND", "请指定订阅中的漫画源");
@@ -269,6 +274,7 @@ export class SourceRepositoryService {
         : this.findSourceByKey(candidates, identity.originalKey, installedScriptUrl, repository);
     if (!item) throw new AppError("SOURCE_NOT_FOUND", "订阅中未找到对应漫画源或脚本版本");
     const scriptUrl = this.resolveScriptUrl(item, repository);
+    await onProgress?.("downloading");
     const response = await this.fetch(scriptUrl, {
       headers: { "user-agent": "mansou", "accept-encoding": "identity" },
     });

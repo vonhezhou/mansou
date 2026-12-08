@@ -247,6 +247,9 @@ function Workspace({
           busy={sourcesBusy}
           operation={sourcesState.sourceOperation}
           installingSources={sourcesState.installingSources}
+          installTasks={sourcesState.installTasks}
+          onClearInstallHistory={sourcesState.clearInstallHistory}
+          onRefreshInstallStatus={() => void sourcesState.refreshInstallStatus(refreshSources)}
           onBatchSources={(sources, action) =>
             sourcesState.batchSources(sources, action, refreshSources)
           }

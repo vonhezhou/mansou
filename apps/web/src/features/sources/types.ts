@@ -1,3 +1,4 @@
+import type { components } from "@mansou/contracts";
 import type { RepositorySource, SettingsResponse, SourceMetadata } from "../../types.js";
 
 export type SourceOperation = {
@@ -8,6 +9,9 @@ export type SourceOperation = {
 
 export type SourcesViewProps = {
   installingSources?: string[];
+  installTasks?: SourceInstallTask[];
+  onClearInstallHistory?: () => void;
+  onRefreshInstallStatus?: () => void;
   onBatchSources?: SourceBatchHandler;
   error?: string | null;
   metadataRefreshError?: boolean;
@@ -40,8 +44,16 @@ export type SourcesViewProps = {
   onClearCookies: () => void;
 };
 
-export type SourceBatchAction = "install" | "enable" | "disable" | "uninstall";
-export type SourceBatchResult = { results: Array<{ source: string; ok: boolean; error?: string }> };
+export type SourceBatchAction = components["schemas"]["SourceBatchRequest"]["action"];
+export type SourceBatchResult = components["schemas"]["SourceBatchResult"];
+export type SourceBatchEvent = components["schemas"]["SourceBatchEvent"];
+export type SourceInstallTask = {
+  source: string;
+  name: string;
+  stage: components["schemas"]["SourceInstallStage"] | "succeeded" | "failed" | "unknown";
+  error?: string;
+  refreshError?: string;
+};
 export type SourceBatchHandler = (
   sources: string[],
   action: SourceBatchAction,

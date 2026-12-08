@@ -268,6 +268,7 @@ it("opens the selected source configuration without mixing it with repository in
     const [key, setKey] = useState("a");
     const props: SourcesViewProps = {
       busy: false,
+      installTasks: [{ source: "variant-c.js", name: "仓库源 C", stage: "succeeded" }],
       sourceKey: key,
       sourceMetadata: metadata,
       availableSources: [{ key: "c", name: "仓库源 C", fileName: "variant-c.js" }],
@@ -341,4 +342,11 @@ it("opens the selected source configuration without mixing it with repository in
   expect(install).toHaveBeenCalledWith("variant-c.js");
   await click(container.querySelector('[aria-label="关闭安装漫画源"]'));
   expect(container.querySelector(".repository-panel")).toBeNull();
+  expect(container.querySelector('[aria-label="漫画源安装进度"]')?.textContent).toContain(
+    "安装成功",
+  );
+  await click(button("安装漫画源"));
+  expect(container.querySelector("dialog [aria-label='漫画源安装进度']")?.textContent).toContain(
+    "已完成 1 / 1 个",
+  );
 });
