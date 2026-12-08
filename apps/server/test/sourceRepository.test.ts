@@ -21,6 +21,7 @@ let base: string;
 let dir: string;
 let version = "1.0.0";
 let filename = "old.js";
+let scriptStatus = 200;
 const requests: string[] = [];
 
 beforeAll(async () => {
@@ -44,10 +45,12 @@ beforeAll(async () => {
           },
         ]),
       );
-    } else
+    } else {
+      res.statusCode = scriptStatus;
       res.end(
         `class Example extends ComicSource { key = "example"; name = "Example"; version = "${version}"; }`,
       );
+    }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -141,6 +144,18 @@ describe("source updates", () => {
     ).rejects.toThrow("minAppVersion");
     expect(await readFile(current.filePath, "utf8")).toBe(previous);
   });
+  it("HTTP 下载失败保留已安装脚本", async () => {
+    const installed = await repository.installSource("default:example");
+    const previous = await readFile(installed.filePath, "utf8");
+    scriptStatus = 503;
+    try {
+      await expect(repository.installSource("default:example")).rejects.toThrow("503");
+      expect(await readFile(installed.filePath, "utf8")).toBe(previous);
+    } finally {
+      scriptStatus = 200;
+    }
+  });
+
   it("compares numeric versions and rejects malformed versions", () => {
     expect(isNewerVersion("1.10.0", "1.9.9")).toBe(true);
     expect(isNewerVersion("1.2.0+123", "1.2")).toBe(false);

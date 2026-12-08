@@ -243,6 +243,54 @@ paths:
                 additionalProperties: true
         "400":
           $ref: "#/components/responses/Error"
+  /api/v1/sources/batch:
+    post:
+      operationId: batchSources
+      tags:
+        - sources
+      summary: 批量安装、启用、停用或卸载漫画源，逐项返回结果
+      description: 安装操作使用仓库条目的 installId 或源 key，其他操作使用已安装源 key。相同标识去重；最多四项并行下载，激活与落库串行提交。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sources, action]
+              properties:
+                sources:
+                  type: array
+                  minItems: 1
+                  maxItems: 2000
+                  items:
+                    type: string
+                    minLength: 1
+                action:
+                  type: string
+                  enum: [install, enable, disable, uninstall]
+      responses:
+        "200":
+          description: 每个唯一源的操作结果；部分失败不影响其他源
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, ok]
+                      properties:
+                        source:
+                          type: string
+                        ok:
+                          type: boolean
+                        error:
+                          type: string
+        "400":
+          $ref: "#/components/responses/Error"
   /api/v1/sources/reload:
     post:
       operationId: reloadSources

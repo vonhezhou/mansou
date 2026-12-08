@@ -36,14 +36,14 @@
   min-width: 0;
   width: 100%;
 }
-.novel-panel .novel-checkbox {
+:is(.novel-panel, .source-tools) .novel-checkbox {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
   font-size: 12px;
 }
-.novel-panel .novel-checkbox input {
+:is(.novel-panel, .source-tools) .novel-checkbox input {
   flex: 0 0 16px;
   width: 16px;
   height: 16px;

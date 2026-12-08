@@ -7,6 +7,9 @@ import { PluginManager } from "@mansou/plugin-runtime";
 import { readConfig } from "../src/config/config.js";
 import { createPaths } from "../src/storage/paths.js";
 import { SourceRepositoryService } from "../src/repositories/sourceRepository.js";
+import Fastify from "fastify";
+import { ZodError } from "zod";
+import { registerSourceRoutes } from "../src/routes/sources.js";
 import { SourceService } from "../src/services/sourceService.js";
 
 let directory: string;
@@ -17,6 +20,7 @@ let a: string;
 let b: string;
 let bSubscription: string;
 let badScript: boolean;
+let beforeFetch: ((url: URL) => Promise<void>) | undefined;
 const versions: Record<string, string> = {};
 beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), "mansou-multi-subscription-"));
@@ -28,10 +32,12 @@ beforeEach(async () => {
     MANSOU_PLUGIN_CALL_TIMEOUT_MS: "5000",
   });
   badScript = false;
+  beforeFetch = undefined;
   versions["a.example"] = "1.0.0";
   versions["b.example"] = "1.0.0";
   const fetcher: typeof fetch = async (input) => {
     const url = new URL(String(input));
+    await beforeFetch?.(url);
     const version = versions[url.hostname];
     if (url.pathname.endsWith("index.json"))
       return Response.json([{ key: "shared", name: "Shared", version, filename: "shared.js" }]);
@@ -176,4 +182,141 @@ it("漫画收藏在订阅刷新、脚本更新、重载及移除订阅后保留�
   });
   expect(metadata.find((source) => source.key === b)?.favorite).toBe(false);
   expect(await service.setFavorite(a, false)).toMatchObject({ favorite: false });
+});
+
+it.each(["index.json", "shared.js"])(
+  "慢源 %s 不阻塞其他源，重复安装共享请求且冲突版本被拒绝",
+  async (phase) => {
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const downloading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    beforeFetch = async (url) => {
+      if (url.hostname === "a.example" && url.pathname.endsWith(phase)) {
+        started();
+        await gate;
+      }
+    };
+    const first = service.install(a);
+    try {
+      await downloading;
+      expect(service.install(a)).toBe(first);
+      await expect(service.install(`${a}#another.js`)).rejects.toThrow("正在安装");
+      await service.install(b);
+      expect(storage.getSource(b)?.key).toBe(b);
+      // 下载中仍可停用，安装提交不会覆盖人工停用状态。
+      await service.setEnabled(a, false);
+    } finally {
+      release();
+      await first;
+    }
+    expect(storage.getSource(a)?.enabled).toBe(0);
+    expect(service.list().some((source) => source.key === a)).toBe(false);
+  },
+);
+
+it("批量操作逐项返回失败，去重且保留成功源与失败源旧脚本", async () => {
+  badScript = true;
+  const previous = await readFile(storage.getSource(b)!.script_path!, "utf8");
+  const result = await service.batch([a, b, a], "install");
+  expect(result.results).toHaveLength(2);
+  expect(result.results[0]).toEqual({ source: a, ok: true });
+  expect(result.results[1]).toMatchObject({ source: b, ok: false });
+  expect(await readFile(storage.getSource(b)!.script_path!, "utf8")).toBe(previous);
+  expect((await service.batch([a, b, "missing"], "disable")).results).toEqual([
+    { source: a, ok: true },
+    { source: b, ok: true },
+    { source: "missing", ok: false, error: "漫画源不存在" },
+  ]);
+  expect(service.list()).toHaveLength(0);
+  await service.batch([a, b], "enable");
+  expect(service.list()).toHaveLength(2);
+  const removed = await service.batch([a, b, "builtin:zlibrary"], "uninstall");
+  expect(removed.results.map((item) => item.ok)).toEqual([true, true, false]);
+  expect(storage.listSources()).toHaveLength(0);
+});
+
+it("批量接口验证请求并返回逐项结果", async () => {
+  const app = Fastify();
+  app.setErrorHandler((error, _request, reply) =>
+    reply.code(error instanceof ZodError ? 400 : 500).send({ message: error.message }),
+  );
+  await registerSourceRoutes(app, { repository, sources: service });
+  try {
+    for (const payload of [
+      { sources: [], action: "install" },
+      { sources: [a], action: "delete" },
+      { sources: Array(2001).fill(a), action: "enable" },
+    ]) {
+      expect(
+        (await app.inject({ method: "POST", url: "/sources/batch", payload })).statusCode,
+      ).toBe(400);
+    }
+    const response = await app.inject({
+      method: "POST",
+      url: "/sources/batch",
+      payload: { sources: [a, "missing"], action: "disable" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      results: [
+        { source: a, ok: true },
+        { source: "missing", ok: false, error: "漫画源不存在" },
+      ],
+    });
+  } finally {
+    await app.close();
+  }
+});
+
+it("下载期间发起同源卸载会在安装后执行，避免源被重新写回", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const downloading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  beforeFetch = async (url) => {
+    if (url.hostname === "a.example" && url.pathname.endsWith("shared.js")) {
+      started();
+      await gate;
+    }
+  };
+  const installation = service.install(a);
+  await downloading;
+  const removal = service.uninstall(a);
+  release();
+  await Promise.all([installation, removal]);
+  expect(storage.getSource(a)).toBeNull();
+  expect(service.list().some((source) => source.key === a)).toBe(false);
+});
+
+it("关闭等待下载结束并拒绝继续提交安装，不重新加载已关闭运行时", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const downloading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  beforeFetch = async (url) => {
+    if (url.hostname === "a.example" && url.pathname.endsWith("shared.js")) {
+      started();
+      await gate;
+    }
+  };
+  const installation = service.install(a);
+  await downloading;
+  const failure = expect(installation).rejects.toThrow("closing");
+  const closing = service.close();
+  release();
+  await Promise.all([failure, closing]);
+  await expect(service.install(b)).rejects.toThrow("正在关闭");
 });

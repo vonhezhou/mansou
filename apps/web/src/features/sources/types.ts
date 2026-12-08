@@ -7,6 +7,8 @@ export type SourceOperation = {
 };
 
 export type SourcesViewProps = {
+  installingSources?: string[];
+  onBatchSources?: SourceBatchHandler;
   error?: string | null;
   metadataRefreshError?: boolean;
   busy: boolean;
@@ -37,3 +39,10 @@ export type SourcesViewProps = {
   onImportCookies: () => void;
   onClearCookies: () => void;
 };
+
+export type SourceBatchAction = "install" | "enable" | "disable" | "uninstall";
+export type SourceBatchResult = { results: Array<{ source: string; ok: boolean; error?: string }> };
+export type SourceBatchHandler = (
+  sources: string[],
+  action: SourceBatchAction,
+) => Promise<SourceBatchResult>;

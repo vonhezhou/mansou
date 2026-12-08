@@ -228,18 +228,29 @@ export class SourceRepositoryService {
     activate?: (filePath: string, key: string, originalKey: string) => Promise<void>,
     installedScriptUrl?: string | null,
   ) {
+    return (await this.prepareInstall(reference, installedScriptUrl))(activate);
+  }
+
+  async prepareInstall(reference: string, installedScriptUrl?: string | null) {
     const [sourceKey, variant] = reference.split("#");
     const identity = parseSourceKey(sourceKey);
     if (!identity) throw new AppError("SOURCE_NOT_FOUND", "请指定订阅中的漫画源");
+    const subscription = (await this.readSubscriptions()).find(
+      (s) => s.id === identity.subscriptionId && s.enabled && !s.removed,
+    );
+    if (!subscription) throw new AppError("SOURCE_NOT_FOUND", "订阅已移除或停用");
+    const sources = await this.fetchSources(subscription.url);
     const repository = await this.serialize(async () => {
       const subscriptions = await this.readSubscriptions();
       const index = subscriptions.findIndex((s) => s.id === identity.subscriptionId);
-      if (index < 0 || !subscriptions[index].enabled)
+      if (index < 0 || !subscriptions[index].enabled || subscriptions[index].removed)
         throw new AppError("SOURCE_NOT_FOUND", "订阅已移除或停用");
-      const subscription = subscriptions[index];
+      const current = subscriptions[index];
+      if (current.url !== subscription.url || current.cdnBaseUrl !== subscription.cdnBaseUrl)
+        throw new AppError("VALIDATION_ERROR", "订阅配置已变更，请重新安装");
       const updated = {
-        ...subscription,
-        sources: await this.fetchSources(subscription.url),
+        ...current,
+        sources,
         error: undefined,
         updatedAt: new Date().toISOString(),
       };
@@ -271,34 +282,39 @@ export class SourceRepositoryService {
     if (!script.includes("extends ComicSource")) {
       throw new Error(`Downloaded source script is invalid: ${scriptUrl}`);
     }
-    await ensureDir(this.paths.scripts);
-    const fileName = `${encodeURIComponent(sourceKey)}.js`;
-    const filePath = path.join(this.paths.scripts, fileName);
-    const previous = existsSync(filePath) ? await readFile(filePath) : undefined;
-    const stagedPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-    try {
-      await writeFile(stagedPath, script, "utf8");
-      await rename(stagedPath, filePath);
+    // 下载可并行，文件替换、激活及回滚由调用方串行提交。
+    return async (
+      activate?: (filePath: string, key: string, originalKey: string) => Promise<void>,
+    ) => {
+      await ensureDir(this.paths.scripts);
+      const fileName = `${encodeURIComponent(sourceKey)}.js`;
+      const filePath = path.join(this.paths.scripts, fileName);
+      const previous = existsSync(filePath) ? await readFile(filePath) : undefined;
+      const stagedPath = `${filePath}.${crypto.randomUUID()}.tmp`;
       try {
-        await activate?.(filePath, sourceKey, identity.originalKey);
-      } catch (error) {
-        if (previous) {
-          await writeFile(stagedPath, previous);
-          await rename(stagedPath, filePath);
-        } else await rm(filePath, { force: true });
-        throw error;
+        await writeFile(stagedPath, script, "utf8");
+        await rename(stagedPath, filePath);
+        try {
+          await activate?.(filePath, sourceKey, identity.originalKey);
+        } catch (error) {
+          if (previous) {
+            await writeFile(stagedPath, previous);
+            await rename(stagedPath, filePath);
+          } else await rm(filePath, { force: true });
+          throw error;
+        }
+      } finally {
+        await rm(stagedPath, { force: true });
       }
-    } finally {
-      await rm(stagedPath, { force: true });
-    }
-    return {
-      ...item,
-      key: sourceKey,
-      originalKey: identity.originalKey,
-      subscriptionId: identity.subscriptionId,
-      scriptUrl,
-      filePath,
-      hash: crypto.createHash("sha256").update(script).digest("hex"),
+      return {
+        ...item,
+        key: sourceKey,
+        originalKey: identity.originalKey,
+        subscriptionId: identity.subscriptionId,
+        scriptUrl,
+        filePath,
+        hash: crypto.createHash("sha256").update(script).digest("hex"),
+      };
     };
   }
 

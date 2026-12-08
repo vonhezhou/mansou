@@ -206,6 +206,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sources/batch": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批量安装、启用、停用或卸载漫画源，逐项返回结果
+     * @description 安装操作使用仓库条目的 installId 或源 key，其他操作使用已安装源 key。相同标识去重；最多四项并行下载，激活与落库串行提交。
+     */
+    post: operations["batchSources"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/sources/reload": {
     parameters: {
       query?: never;
@@ -2491,6 +2511,41 @@ export interface operations {
         content: {
           "application/json": {
             [key: string]: unknown;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+    };
+  };
+  batchSources: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          sources: string[];
+          /** @enum {string} */
+          action: "install" | "enable" | "disable" | "uninstall";
+        };
+      };
+    };
+    responses: {
+      /** @description 每个唯一源的操作结果；部分失败不影响其他源 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            results: {
+              source: string;
+              ok: boolean;
+              error?: string;
+            }[];
           };
         };
       };

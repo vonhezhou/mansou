@@ -5,6 +5,7 @@ import { SubscriptionSettings } from "./SubscriptionSettings.js";
 import { CurrentSourcePanel } from "./CurrentSourcePanel.js";
 import { SourceAccountPanel } from "./SourceAccountPanel.js";
 import { SourceSettingsPanel } from "./SourceSettingsPanel.js";
+import { InstalledSourcesList } from "./InstalledSourcesList.js";
 import { SourceRepositoryPanel } from "./SourceRepositoryPanel.js";
 import { mansouApi } from "../../api/mansou.js";
 import type { SourceAuth } from "../../types.js";
@@ -501,4 +502,115 @@ it("toggles a subscription directly from its card, blocks duplicate requests and
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(container.querySelector("dialog")).toBeNull();
+});
+
+it("安装中的源禁用自身及同键版本，其他源仍可安装", async () => {
+  const install = vi.fn();
+  await render(
+    <SourceRepositoryPanel
+      busy={false}
+      installingSources={["default:a"]}
+      availableSources={[
+        { key: "default:a", installId: "default:a#a.js", name: "A" },
+        { key: "default:a", installId: "default:a#variant.js", name: "A变体" },
+        { key: "default:b", installId: "default:b#b.js", name: "B" },
+      ]}
+      sourceMetadata={[]}
+      onInstallSource={install}
+      onRefreshRepository={vi.fn()}
+      onReloadSources={vi.fn()}
+    />,
+  );
+  const buttons = [
+    ...container.querySelectorAll<HTMLButtonElement>(".repository-card-footer button"),
+  ];
+  expect(buttons.map((button) => button.disabled)).toEqual([true, true, false]);
+  await act(async () => buttons[2].click());
+  expect(install).toHaveBeenCalledWith("default:b#b.js");
+});
+
+it("批量安装区分本页与筛选结果，保留失败选择并在筛选变化时清空", async () => {
+  const batch = vi.fn().mockResolvedValue({
+    results: [
+      { source: "default:0#0.js", ok: true },
+      { source: "default:1#1.js", ok: false, error: "下载失败" },
+    ],
+  });
+  await render(
+    <SourceRepositoryPanel
+      busy={false}
+      availableSources={Array.from({ length: 51 }, (_, index) => ({
+        key: `default:${index}`,
+        installId: `default:${index}#${index}.js`,
+        name: `源${index}`,
+      }))}
+      sourceMetadata={[]}
+      onBatchSources={batch}
+      onInstallSource={vi.fn()}
+      onRefreshRepository={vi.fn()}
+      onReloadSources={vi.fn()}
+    />,
+  );
+  expect(container.querySelectorAll(".repository-source-card")).toHaveLength(50);
+  const button = (label: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent === label,
+    )!;
+  await act(async () => button("选择全部筛选结果（51）").click());
+  expect(container.textContent).toContain("已选 51 个");
+  await act(async () => button("清空选择").click());
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('[aria-label="选择 源0"]')!.click(),
+  );
+  await act(async () =>
+    container.querySelector<HTMLInputElement>('[aria-label="选择 源1"]')!.click(),
+  );
+  await act(async () => button("批量安装").click());
+  expect(batch).toHaveBeenCalledWith(["default:0#0.js", "default:1#1.js"], "install");
+  expect(container.textContent).toContain("成功 1 个，失败 1 个");
+  expect(container.querySelector<HTMLInputElement>('[aria-label="选择 源0"]')!.checked).toBe(false);
+  expect(container.querySelector<HTMLInputElement>('[aria-label="选择 源1"]')!.checked).toBe(true);
+  await input(container.querySelector<HTMLInputElement>('input[type="search"]')!, "源1");
+  expect(container.textContent).toContain("已选 0 个");
+});
+
+it("已安装漫画源支持批量启停，卸载确认数量并保留失败项", async () => {
+  const batch = vi.fn().mockResolvedValue({
+    results: [
+      { source: "a", ok: true },
+      { source: "builtin:zlibrary", ok: false, error: "内置源可停用" },
+    ],
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await render(
+    <InstalledSourcesList
+      busy={false}
+      sourceMetadata={[
+        { key: "a", name: "A", enabled: true },
+        { key: "builtin:zlibrary", name: "Z", enabled: true, canUninstall: false },
+      ]}
+      onBatchSources={batch}
+      onConfigureSource={vi.fn()}
+      onUninstallSource={vi.fn()}
+      onUpdateSource={vi.fn()}
+      onSetSourceFavorite={vi.fn()}
+      onSetSourceEnabled={vi.fn()}
+    />,
+  );
+  const button = (label: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent === label,
+    )!;
+  await act(async () => button("选择全部筛选结果（2）").click());
+  expect(button("批量启用").disabled).toBe(false);
+  expect(button("批量停用").disabled).toBe(false);
+  await act(async () => button("批量卸载").click());
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("2 个漫画源"));
+  expect(batch).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  await act(async () => button("批量卸载").click());
+  expect(batch).toHaveBeenCalledWith(["a", "builtin:zlibrary"], "uninstall");
+  expect(container.querySelector<HTMLInputElement>('[aria-label="选择 A"]')!.checked).toBe(false);
+  expect(container.querySelector<HTMLInputElement>('[aria-label="选择 Z"]')!.checked).toBe(true);
+  expect(container.textContent).toContain("内置源可停用");
 });

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mansouApi } from "../api/mansou.js";
 import type { RepositorySource, SettingsResponse, Source, SourceMetadata } from "../types.js";
 
-import type { SourceOperation } from "../features/sources/types.js";
+import type { SourceOperation, SourceBatchAction } from "../features/sources/types.js";
 
 type RunWith = (setLoading: (value: boolean) => void, task: () => Promise<void>) => Promise<void>;
 
@@ -12,6 +12,10 @@ export function useSources(
   setSourceKey: (value: string) => void,
   metadataActive = false,
 ) {
+  const installing = useRef(new Set<string>());
+  const [installingSources, setInstallingSources] = useState<string[]>([]);
+  const loadVersion = useRef(0);
+  const loadedSources = useRef<Source[]>([]);
   const [managedSourceKey, setManagedSourceKey] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
   const [availableSources, setAvailableSources] = useState<RepositorySource[]>([]);
@@ -26,7 +30,7 @@ export function useSources(
   const [metadataRefreshError, setMetadataRefreshError] = useState(false);
 
   useEffect(() => {
-    if (!metadataActive || managingSources) return;
+    if (!metadataActive || managingSources || installingSources.length) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function refreshMetadata() {
@@ -47,7 +51,7 @@ export function useSources(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [metadataActive, managingSources]);
+  }, [metadataActive, managingSources, installingSources.length]);
 
   useEffect(() => {
     if (!sourceMetadata.some((source) => source.key === managedSourceKey))
@@ -64,6 +68,7 @@ export function useSources(
   }
 
   async function loadSources() {
+    const version = ++loadVersion.current;
     const [installed, metadata] = await Promise.all([
       mansouApi.listInstalledSources(),
       mansouApi.listSourceMetadata(),
@@ -85,6 +90,8 @@ export function useSources(
             : source.name,
       };
     });
+    if (version !== loadVersion.current) return loadedSources.current;
+    loadedSources.current = loaded;
     setSources(loaded);
     setSourceMetadata(metadata);
     const searchable = loaded.filter((source) => source.hasSearch);
@@ -166,14 +173,59 @@ export function useSources(
     }
   }
 
+  function markInstalling(sources: string[], active: boolean) {
+    for (const source of sources) {
+      const key = source.split("#")[0];
+      if (active) installing.current.add(key);
+      else installing.current.delete(key);
+    }
+    setInstallingSources([...installing.current]);
+  }
+
   async function installSource(source: string, afterInstall: () => Promise<void>) {
-    await withSourceOperation(
-      { kind: "install", sourceKey: source, label: "正在安装漫画源…" },
-      async () => {
-        await mansouApi.installSource(source);
-        await afterInstall();
-      },
-    );
+    if (installing.current.has(source.split("#")[0])) return;
+    markInstalling([source], true);
+    try {
+      await runWith(
+        () => {},
+        async () => {
+          await mansouApi.installSource(source);
+          await afterInstall();
+        },
+      );
+    } finally {
+      markInstalling([source], false);
+    }
+  }
+
+  async function batchSources(
+    sources: string[],
+    action: SourceBatchAction,
+    afterChange: () => Promise<void>,
+  ) {
+    const targets =
+      action === "install"
+        ? sources.filter((source) => !installing.current.has(source.split("#")[0]))
+        : sources;
+    if (action === "install") markInstalling(targets, true);
+    else setManagingSources(true);
+    try {
+      const result = targets.length
+        ? await mansouApi.batchSources(targets, action)
+        : { results: [] };
+      await afterChange();
+      return {
+        results: [
+          ...result.results,
+          ...sources
+            .filter((source) => !targets.includes(source))
+            .map((source) => ({ source, ok: false, error: "该源正在安装" })),
+        ],
+      };
+    } finally {
+      if (action === "install") markInstalling(targets, false);
+      else setManagingSources(false);
+    }
   }
 
   async function uninstallSource(source: SourceMetadata, afterUninstall: () => Promise<void>) {
@@ -250,6 +302,8 @@ export function useSources(
   }
 
   return {
+    installingSources,
+    batchSources,
     managedSourceKey,
     changeManagedSource,
     availableSources,

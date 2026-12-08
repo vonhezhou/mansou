@@ -1,4 +1,4 @@
-import type { components } from "@mansou/contracts";
+import type { operations, components } from "@mansou/contracts";
 import { api, apiBase } from "./client.js";
 import type {
   AggregatedSearchItem,
@@ -68,6 +68,14 @@ export const mansouApi = {
   listSourceMetadata: (signal?: AbortSignal) =>
     api<SourceMetadata[]>("/sources/metadata", { signal }),
   listAvailableSources: () => api<RepositorySource[]>("/sources/available"),
+  batchSources: (sources: string[], action: "install" | "enable" | "disable" | "uninstall") =>
+    api<operations["batchSources"]["responses"][200]["content"]["application/json"]>(
+      "/sources/batch",
+      {
+        method: "POST",
+        body: JSON.stringify({ sources, action }),
+      },
+    ),
   installSource: (source: string) =>
     api("/sources/install", { method: "POST", body: JSON.stringify({ source }) }),
   getSourceRepository: () => api<components["schemas"]["SourceRepository"]>("/source-repository"),

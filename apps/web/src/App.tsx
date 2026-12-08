@@ -246,6 +246,10 @@ function Workspace({
           metadataRefreshError={sourcesState.metadataRefreshError}
           busy={sourcesBusy}
           operation={sourcesState.sourceOperation}
+          installingSources={sourcesState.installingSources}
+          onBatchSources={(sources, action) =>
+            sourcesState.batchSources(sources, action, refreshSources)
+          }
           sourceKey={sourcesState.managedSourceKey}
           availableSources={sourcesState.availableSources}
           sourceMetadata={sourcesState.sourceMetadata}

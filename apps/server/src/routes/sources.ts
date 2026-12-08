@@ -17,6 +17,16 @@ export async function registerSourceRoutes(
     return context.sources.install(body.source);
   });
 
+  app.post("/sources/batch", async (request) => {
+    const body = z
+      .object({
+        sources: z.array(z.string().min(1)).min(1).max(2000),
+        action: z.enum(["install", "enable", "disable", "uninstall"]),
+      })
+      .parse(request.body);
+    return context.sources.batch(body.sources, body.action);
+  });
+
   app.post("/sources/reload", async () => ({ loaded: await context.sources.loadInstalled() }));
 
   app.get("/sources/:sourceKey", async (request) => {

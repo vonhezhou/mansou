@@ -19,6 +19,7 @@ import { ZLIBRARY_KEY } from "../sources/zlibrary/client.js";
 export class SourceService implements SourceRegistry {
   private pending: Promise<unknown> = Promise.resolve();
   private closing = false;
+  private installations = new Map<string, { reference: string; promise: Promise<unknown> }>();
   private reloadPromise?: Promise<Array<SourceMetadata & { filePath: string }>>;
   constructor(
     private readonly manager: PluginManager,
@@ -100,20 +101,34 @@ export class SourceService implements SourceRegistry {
     return loaded;
   }
   install(source: string) {
-    return this.mutate(() => this.installSource(source));
+    if (this.closing) return Promise.reject(new AppError("APP_CLOSING", "服务正在关闭"));
+    const key = source.split("#")[0];
+    const pending = this.installations.get(key);
+    if (pending)
+      return pending.reference === source
+        ? pending.promise
+        : Promise.reject(new AppError("SOURCE_BUSY", "该漫画源的另一个脚本版本正在安装"));
+    const result = this.prepareInstallation(source).finally(() => this.installations.delete(key));
+    this.installations.set(key, { reference: source, promise: result });
+    return result;
   }
-  private async installSource(source: string) {
-    let loaded!: SourceMetadata & { filePath: string };
-    const installed = await this.repository.installSource(
+  private async prepareInstallation(source: string) {
+    const commit = await this.repository.prepareInstall(
       source,
-      async (filePath, key, originalKey) => {
-        loaded = await this.manager.load(filePath, {
-          sourceKey: key,
-          originalSourceKey: originalKey,
-        });
-      },
-      this.storage.getSource(source)?.script_url,
+      this.storage.getSource(source.split("#")[0])?.script_url,
     );
+    return this.mutate(() => this.installSource(commit));
+  }
+  private async installSource(
+    commit: Awaited<ReturnType<SourceRepositoryService["prepareInstall"]>>,
+  ) {
+    let loaded!: SourceMetadata & { filePath: string };
+    const installed = await commit(async (filePath, key, originalKey) => {
+      loaded = await this.manager.load(filePath, {
+        sourceKey: key,
+        originalSourceKey: originalKey,
+      });
+    });
     this.storage.upsertSource({
       key: loaded.key,
       name: loaded.name,
@@ -126,6 +141,32 @@ export class SourceService implements SourceRegistry {
     const metadata = this.storage.getSource(loaded.key);
     if (metadata?.enabled === 0) await this.manager.unload(loaded.key);
     return { installed, loaded: { key: loaded.key, name: loaded.name, version: loaded.version } };
+  }
+  async batch(sources: string[], action: "install" | "enable" | "disable" | "uninstall") {
+    const items = [...new Set(sources)];
+    const results: Array<{ source: string; ok: boolean; error?: string }> = new Array(items.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < items.length) {
+        const index = cursor++;
+        const source = items[index];
+        try {
+          if (action === "install") await this.install(source);
+          else if (action === "uninstall") await this.uninstall(source);
+          else if (!(await this.setEnabled(source, action === "enable")))
+            throw new AppError("SOURCE_NOT_FOUND", "漫画源不存在");
+          results[index] = { source, ok: true };
+        } catch (error) {
+          results[index] = {
+            source,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
+    return { results };
   }
   setEnabled(key: string, enabled: boolean) {
     return this.mutate(async () => {
@@ -166,7 +207,11 @@ export class SourceService implements SourceRegistry {
       return (await this.metadata()).find((source) => source.key === key)!;
     });
   }
-  uninstall(key: string) {
+  uninstall(key: string): Promise<{ ok: boolean }> {
+    const installation = this.installations.get(key);
+    // 同源卸载等待安装结束，避免下载完成后重新写回已卸载的源。
+    if (installation)
+      return installation.promise.catch(() => undefined).then(() => this.uninstall(key));
     return this.mutate(async () => {
       if (key === ZLIBRARY_KEY) throw new AppError("VALIDATION_ERROR", "内置 Z-Library 源可停用");
       const source = this.storage.getSource(key);
@@ -287,6 +332,7 @@ export class SourceService implements SourceRegistry {
   }
   async close() {
     this.closing = true;
+    await Promise.allSettled([...this.installations.values()].map((item) => item.promise));
     await this.pending;
     await this.manager.close();
   }

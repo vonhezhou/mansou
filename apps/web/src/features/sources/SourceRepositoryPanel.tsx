@@ -1,9 +1,12 @@
 import { useState } from "react";
 import type { RepositorySource, SourceMetadata } from "../../types.js";
-import type { SourceOperation } from "./types.js";
+import { useSourceSelection } from "./useSourceSelection.js";
+import type { SourceBatchHandler, SourceOperation } from "./types.js";
 
 type SourceRepositoryPanelProps = {
   busy: boolean;
+  installingSources?: string[];
+  onBatchSources?: SourceBatchHandler;
   operation?: SourceOperation | null;
   availableSources: RepositorySource[];
   sourceMetadata: SourceMetadata[];
@@ -42,27 +45,37 @@ export function SourceRepositoryPanel(props: SourceRepositoryPanelProps) {
       (!onlyUninstalled || !source.key || !installedKeys.has(source.key))
     );
   });
+  const identifierOf = (source: RepositorySource) =>
+    source.installId ?? source.filename ?? source.fileName ?? source.key ?? source.name;
+  const selection = useSourceSelection(
+    sources.map(identifierOf),
+    JSON.stringify([query, subscriptionId, onlyUninstalled]),
+    props.busy,
+    ["install"],
+    props.onBatchSources,
+  );
   return (
     <section className="source-panel repository-panel">
       <div className="repository-heading">
         <div>
           <h3>发现漫画源</h3>
           <p className="muted">
-            仓库中有 {props.availableSources.length} 个可安装源，选择卡片即可安装。
+            仓库中有 {props.availableSources.length}{" "}
+            个可安装源，支持多选安装，安装期间可继续安装其他源。
           </p>
         </div>
         <div className="source-actions">
           <button
             className="secondary-button"
             onClick={props.onRefreshRepository}
-            disabled={props.busy}
+            disabled={props.busy || !!props.installingSources?.length}
           >
             {props.operation?.kind === "repository" ? "检查更新中…" : "刷新仓库 / 检查更新"}
           </button>
           <button
             className="secondary-button"
             onClick={props.onReloadSources}
-            disabled={props.busy}
+            disabled={props.busy || !!props.installingSources?.length}
           >
             {props.operation?.kind === "reload" ? "重载中…" : "重载已安装源"}
           </button>
@@ -103,44 +116,53 @@ export function SourceRepositoryPanel(props: SourceRepositoryPanelProps) {
         </label>
         <span className="muted">显示 {sources.length} 个</span>
       </div>
+      {selection.controls}
       <div className="repository-source-grid">
-        {sources.map((source) => {
-          const identifier =
-            source.installId ?? source.filename ?? source.fileName ?? source.key ?? source.name;
-          const installed = !!source.key && installedKeys.has(source.key);
-          const installing =
-            props.operation?.kind === "install" && props.operation.sourceKey === identifier;
-          return (
-            <article key={identifier} className="repository-source-card" aria-busy={installing}>
-              <div className="repository-card-heading">
-                <span className="source-avatar" aria-hidden="true">
-                  {source.name.slice(0, 1)}
-                </span>
-                <div className="source-info">
-                  <strong>{source.name}</strong>
-                  <span className="muted">{source.originalKey ?? source.key ?? identifier}</span>
-                  {source.subscriptionName && (
-                    <span className="muted">{source.subscriptionName}</span>
-                  )}
+        {sources
+          .filter((source) => selection.visible.has(identifierOf(source)))
+          .map((source) => {
+            const identifier = identifierOf(source);
+            const installed = !!source.key && installedKeys.has(source.key);
+            const installing =
+              props.installingSources?.includes((source.key ?? identifier).split("#")[0]) ||
+              (props.operation?.kind === "install" && props.operation.sourceKey === identifier);
+            return (
+              <article key={identifier} className="repository-source-card" aria-busy={installing}>
+                {selection.checkbox(identifier, source.name)}
+                <div className="repository-card-heading">
+                  <span className="source-avatar" aria-hidden="true">
+                    {source.name.slice(0, 1)}
+                  </span>
+                  <div className="source-info">
+                    <strong>{source.name}</strong>
+                    <span className="muted">{source.originalKey ?? source.key ?? identifier}</span>
+                    {source.subscriptionName && (
+                      <span className="muted">{source.subscriptionName}</span>
+                    )}
+                  </div>
+                  {installed && <span className="source-enabled">已安装</span>}
                 </div>
-                {installed && <span className="source-enabled">已安装</span>}
-              </div>
-              <p className="repository-description">{source.description || "仓库暂未提供简介。"}</p>
-              <span className="repository-filename muted">
-                {source.filename ?? source.fileName ?? ""}
-              </span>
-              <div className="repository-card-footer">
-                <span className="muted">版本 {source.version ?? "未提供"}</span>
-                <button disabled={props.busy} onClick={() => props.onInstallSource(identifier)}>
-                  {installing ? "安装中…" : installed ? "重新安装" : "安装"}
-                </button>
-              </div>
-              <span className="repository-card-status" role="status">
-                {installing ? props.operation?.label : ""}
-              </span>
-            </article>
-          );
-        })}
+                <p className="repository-description">
+                  {source.description || "仓库暂未提供简介。"}
+                </p>
+                <span className="repository-filename muted">
+                  {source.filename ?? source.fileName ?? ""}
+                </span>
+                <div className="repository-card-footer">
+                  <span className="muted">版本 {source.version ?? "未提供"}</span>
+                  <button
+                    disabled={props.busy || installing}
+                    onClick={() => props.onInstallSource(identifier)}
+                  >
+                    {installing ? "安装中…" : installed ? "重新安装" : "安装"}
+                  </button>
+                </div>
+                <span className="repository-card-status" role="status">
+                  {installing ? "正在安装漫画源…" : ""}
+                </span>
+              </article>
+            );
+          })}
       </div>
       {sources.length === 0 && (
         <p className="muted">

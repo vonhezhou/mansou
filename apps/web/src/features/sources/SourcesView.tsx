@@ -64,6 +64,8 @@ export function SourcesView(props: SourcesViewProps) {
           <SourceRepositoryPanel
             busy={props.busy}
             operation={props.operation}
+            installingSources={props.installingSources}
+            onBatchSources={props.onBatchSources}
             availableSources={props.availableSources}
             sourceMetadata={props.sourceMetadata}
             onInstallSource={props.onInstallSource}
@@ -97,6 +99,8 @@ export function SourcesView(props: SourcesViewProps) {
           <InstalledSourcesList
             busy={props.busy}
             operation={props.operation}
+            installingSources={props.installingSources}
+            onBatchSources={props.onBatchSources}
             sourceMetadata={props.sourceMetadata}
             onSetSourceFavorite={props.onSetSourceFavorite}
             onSetSourceEnabled={props.onSetSourceEnabled}

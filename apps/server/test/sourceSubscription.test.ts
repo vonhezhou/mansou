@@ -144,3 +144,27 @@ it("routes creation/edit/delete/reset and rejects unsupported URLs before fetchi
     await app.close();
   }
 });
+
+it("安装下载索引期间移除订阅，后续准备不会恢复订阅或安装旧源", async () => {
+  await repository.resetRepository();
+  let started!: () => void;
+  let release!: () => void;
+  const fetching = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetcher.mockImplementation(async () => {
+    started();
+    await gate;
+    return Response.json(sources);
+  });
+  const preparation = repository.prepareInstall("default:same");
+  const rejected = expect(preparation).rejects.toThrow("订阅已移除或停用");
+  await fetching;
+  await repository.deleteRepository("default");
+  release();
+  await rejected;
+  expect((await repository.getRepository()).subscriptions).toHaveLength(0);
+});

@@ -266,3 +266,52 @@ it("distinguishes same-name unassociated scripts by key rather than calling them
   });
   expect(state.sources.map(({ name }) => name)).toEqual(["同名源 · one", "同名源 · two"]);
 });
+
+it("并行安装不同源，只对同一个源去重，完成一个不会清除另一个的状态", async () => {
+  const a = deferred<void>();
+  const b = deferred<void>();
+  const install = vi
+    .spyOn(mansouApi, "installSource")
+    .mockImplementation((source) => (source.startsWith("default:a") ? a.promise : b.promise));
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  let first!: Promise<void>;
+  let second!: Promise<void>;
+  await act(async () => {
+    first = state.installSource("default:a#a.js", refresh);
+    second = state.installSource("default:b#b.js", refresh);
+    await state.installSource("default:a#a.js", refresh);
+  });
+  expect(install).toHaveBeenCalledTimes(2);
+  expect(state.installingSources).toEqual(["default:a", "default:b"]);
+  expect(state.managingSources).toBe(false);
+  await act(async () => {
+    b.resolve();
+    await second;
+  });
+  expect(state.installingSources).toEqual(["default:a"]);
+  await act(async () => {
+    a.resolve();
+    await first;
+  });
+  expect(state.installingSources).toEqual([]);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it("并发安装触发的旧刷新不能覆盖较新源列表或调用方的聚合候选", async () => {
+  const old = deferred<typeof installed>();
+  vi.mocked(mansouApi.listInstalledSources)
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce([...installed, { key: "new", name: "New", hasSearch: true }]);
+  let first!: Promise<unknown>;
+  await act(async () => {
+    first = state.loadSources();
+  });
+  await act(async () => {
+    await state.loadSources();
+  });
+  await act(async () => {
+    old.resolve(installed);
+    expect(await first).toEqual([...installed, { key: "new", name: "New", hasSearch: true }]);
+  });
+  expect(state.sources.map((source) => source.key)).toEqual(["mock", "new"]);
+});
