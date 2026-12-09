@@ -21,6 +21,7 @@ import { registerSourceRepositoryRoutes } from "./routes/sourceRepository.js";
 import { registerSourceRoutes } from "./routes/sources.js";
 import { registerStaticRoutes } from "./routes/static.js";
 import { registerSettingRoutes } from "./routes/settings.js";
+import { registerMcpRoutes } from "./mcp.js";
 
 export async function buildApp(
   authConfig: AuthConfig = readAuthConfig(),
@@ -104,6 +105,7 @@ export async function buildApp(
 
     await registerHealthRoutes(app);
     await registerStaticRoutes(app);
+    await registerMcpRoutes(app, context);
     await app.register(
       async (api) => {
         await registerAuthRoutes(api, context.auth);

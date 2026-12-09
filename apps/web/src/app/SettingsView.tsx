@@ -8,6 +8,7 @@ type SettingsViewProps = {
   health: Health | null;
   busy: boolean;
   account?: ReactNode;
+  mcp?: ReactNode;
   onRefresh: () => void;
   theme: string;
   onToggleTheme: () => void;
@@ -32,6 +33,7 @@ export function SettingsView(props: SettingsViewProps) {
         />
       </section>
       <DownloadSettingsPanel />
+      {props.mcp}
       <section className="settings-panel">
         <h2>界面外观</h2>
         <div className="setting-row">

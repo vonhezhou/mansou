@@ -762,6 +762,28 @@
   margin: 0 0 8px;
   font-size: 16px;
 }
+.mcp-panel > label {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+  min-width: 0;
+}
+.mcp-panel textarea {
+  font-family: monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mcp-token-management {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.mcp-token-management form,
+.mcp-token-management label {
+  display: grid;
+  gap: 8px;
+}
 .download-settings-libraries {
   display: grid;
   gap: 12px;

@@ -19,6 +19,7 @@ type AppShellProps = {
   novelDownloadStore: Pick<DownloadSnapshotStore, "subscribe" | "getActiveCount">;
   children: ReactNode;
   account?: ReactNode;
+  mcp?: ReactNode;
   onRefresh: () => void;
   onTabChange: (tab: TabKey) => void;
 };
@@ -177,6 +178,7 @@ export function AppShell(props: AppShellProps) {
               health={props.health}
               busy={props.busy}
               account={props.account}
+              mcp={props.mcp}
               onRefresh={props.onRefresh}
               theme={theme}
               onToggleTheme={toggleTheme}

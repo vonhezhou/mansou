@@ -6,6 +6,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": "http://127.0.0.1:3210",
+      "/mcp": "http://127.0.0.1:3210",
     },
   },
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { authApi, type ApiToken } from "../../api/auth.js";
 
-export function TokenPanel() {
+export function TokenPanel({ onSecretChange }: { onSecretChange?: (secret: string) => void }) {
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [name, setName] = useState("");
   const [days, setDays] = useState("30");
@@ -11,6 +11,10 @@ export function TokenPanel() {
   useEffect(() => {
     void refresh().catch(fail);
   }, []);
+  function changeSecret(value: string) {
+    setSecret(value);
+    onSecretChange?.(value);
+  }
   function fail(err: unknown) {
     setError(err instanceof Error ? err.message : String(err));
   }
@@ -26,7 +30,7 @@ export function TokenPanel() {
         name,
         expiresAt: days ? Date.now() + Number(days) * 86400000 : null,
       });
-      setSecret(result.token);
+      changeSecret(result.token);
       setName("");
       await refresh();
     } catch (err) {
@@ -41,7 +45,7 @@ export function TokenPanel() {
     setError("");
     try {
       await authApi.revokeToken(token.id);
-      setSecret("");
+      changeSecret("");
       await refresh();
     } catch (err) {
       fail(err);
@@ -70,7 +74,7 @@ export function TokenPanel() {
               onFocus={(e) => e.target.select()}
             />
           </label>
-          <button onClick={() => setSecret("")}>已保存，关闭</button>
+          <button onClick={() => changeSecret("")}>已保存，关闭</button>
         </div>
       )}
       <form onSubmit={create}>

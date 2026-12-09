@@ -6,6 +6,7 @@ import { NovelsView } from "./features/novels/NovelsView.js";
 import { useCallback, useEffect, useState } from "react";
 import { downloadsEventUrl, mansouApi } from "./api/mansou.js";
 import { AuthGate } from "./features/auth/AuthGate.js";
+import { McpPanel } from "./features/mcp/McpPanel.js";
 import { AccountPanel } from "./features/auth/AccountPanel.js";
 import type { AuthSession } from "./api/auth.js";
 import { AppShell } from "./app/AppShell.js";
@@ -163,6 +164,7 @@ function Workspace({
           ? "下载状态连接已中断，正在自动重连；当前进度可能不是最新。"
           : undefined
       }
+      mcp={<McpPanel authMode={session.mode} />}
       account={
         session.mode === "required" ? (
           <AccountPanel username={session.username ?? "admin"} onSessionChange={reloadSession} />
