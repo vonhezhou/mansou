@@ -28,6 +28,28 @@ pnpm --filter @mansou/contracts generate:check
 
 鉴权接口使用 YAML schema 做运行时请求校验和响应序列化，前端鉴权类型直接来自生成产物。已有业务路由仍保留原有 Zod 校验和请求封装；本次不把所有业务路由重写为生成客户端。
 
+## 漫画订阅按目标刷新
+
+```text
+POST /api/v1/source-repository/{id}/refresh
+```
+
+`id` 使用仓库列表返回的订阅身份，不接收新的 URL 或配置；仅刷新该已启用订阅，
+不安装或更新插件，不重新获取其他订阅。与编辑和删除使用同一串行队列，迟到结果
+不会恢复已移除订阅。现有全局刷新接口和网页入口保持原有行为。
+
+响应为 `SourceRepository`。上游失败仍返回 HTTP 200，客户端必须检查目标订阅的
+`error`：有值表示本次刷新失败，旧 `sources`、`sourceCount` 和 `updatedAt` 保留；
+显式重试同一 ID，成功后清除错误。其他订阅的错误不能作为本目标失败的依据。
+失败不会自动重试，也不会自动停用订阅。这里记录的是索引刷新结果，不代表插件可用。
+
+不存在或已移除的订阅返回 `404 / SOURCE_NOT_FOUND`，停用订阅或无效 ID 返回
+`400 / VALIDATION_ERROR`，均不请求上游。认证和 CSRF 规则与其他业务写接口一致。
+
+本机临时目录及回环 HTTP 契约已覆盖成功、上游 503 缓存保护和缺失 404；可控上游
+回归另覆盖原目标重试、配置隔离、停用／已移除及并发删除，鉴权回归覆盖 401 和
+缺失 CSRF 的 403。此接口的代码与本机验证不等于已部署共享服务器。
+
 ## 鉴权接口
 
 - `GET /api/v1/auth/session`：公开，返回 mode、initialized、authenticated；已登录浏览器另返回 username、csrfToken、expiresAt。

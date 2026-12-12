@@ -123,6 +123,39 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/v1/source-repository/{id}/refresh": {
+      post: {
+        operationId: "refreshSourceSubscription",
+        tags: ["sourceRepository"],
+        summary: "Refresh only one enabled comic subscription",
+        description:
+          "Does not install or update plugins. Other subscriptions remain unchanged. Upstream failure returns 200 with the target subscription error set, retaining its cached sources and previous updatedAt. Explicit retry only fetches the same subscription. Success clears its previous error.",
+        parameters: [
+          {
+            in: "path",
+            name: "id",
+            required: true,
+            schema: { type: "string", minLength: 1, maxLength: 200 },
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Repository state including the target refresh result",
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/SourceRepository" } },
+            },
+          },
+          "400": {
+            description: "Invalid ID or disabled subscription (VALIDATION_ERROR)",
+            content: { "application/json": { schema: { $ref: "#/components/schemas/ApiError" } } },
+          },
+          "404": {
+            description: "Subscription missing or removed (SOURCE_NOT_FOUND)",
+            content: { "application/json": { schema: { $ref: "#/components/schemas/ApiError" } } },
+          },
+        },
+      },
+    },
     "/api/v1/source-repository/reset": {
       post: {
         operationId: "resetSourceRepository",

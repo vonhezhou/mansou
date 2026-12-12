@@ -55,6 +55,7 @@ describe("session authentication", () => {
         payload: { name: "Repo", url: "https://repo.example/index.json", cdnBaseUrl: "" },
       },
       { method: "DELETE" as const, url: "/api/v1/source-repository/default" },
+      { method: "POST" as const, url: "/api/v1/source-repository/default/refresh" },
     ];
     for (const request of requests) expect((await built.app.inject(request)).statusCode).toBe(401);
     built.context.storage.auth.createAdmin("admin", digest);

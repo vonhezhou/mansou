@@ -141,26 +141,40 @@ export class SourceRepositoryService {
     const state = await this.serialize(async () => {
       const subscriptions = await this.readSubscriptions();
       const refreshed = await Promise.all(
-        subscriptions.map(async (subscription) => {
-          if (!subscription.enabled) return subscription;
-          try {
-            return {
-              ...subscription,
-              sources: await this.fetchSources(subscription.url),
-              updatedAt: new Date().toISOString(),
-              error: undefined,
-            };
-          } catch (error) {
-            return {
-              ...subscription,
-              error: error instanceof Error ? error.message : String(error),
-            };
-          }
-        }),
+        subscriptions.map((subscription) =>
+          subscription.enabled ? this.refreshIndex(subscription) : subscription,
+        ),
       );
       return this.persist(refreshed);
     });
     return state.sources;
+  }
+  refreshSubscription(id: string) {
+    return this.serialize(async () => {
+      const subscriptions = await this.readSubscriptions();
+      const index = subscriptions.findIndex((s) => s.id === id && !s.removed);
+      if (index < 0) throw new AppError("SOURCE_NOT_FOUND", "订阅不存在");
+      if (!subscriptions[index].enabled)
+        throw new AppError("VALIDATION_ERROR", "请先启用该订阅再刷新");
+      // 和编辑、移除共用队列，避免迟到的刷新恢复已删除订阅或覆盖新配置。
+      subscriptions[index] = await this.refreshIndex(subscriptions[index]);
+      return this.persist(subscriptions);
+    });
+  }
+  private async refreshIndex(subscription: Subscription): Promise<Subscription> {
+    try {
+      return {
+        ...subscription,
+        sources: await this.fetchSources(subscription.url),
+        updatedAt: new Date().toISOString(),
+        error: undefined,
+      };
+    } catch (error) {
+      return {
+        ...subscription,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
   private async fetchSources(url: string) {
     const response = await this.fetch(url, {

@@ -87,6 +87,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/source-repository/{id}/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refresh only one enabled comic subscription
+     * @description Does not install or update plugins. Other subscriptions remain unchanged. Upstream failure returns 200 with the target subscription error set, retaining its cached sources and previous updatedAt. Explicit retry only fetches the same subscription. Success clears its previous error.
+     */
+    post: operations["refreshSourceSubscription"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/source-repository/reset": {
     parameters: {
       query?: never;
@@ -2399,6 +2419,46 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SourceRepository"];
+        };
+      };
+    };
+  };
+  refreshSourceSubscription: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Repository state including the target refresh result */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceRepository"];
+        };
+      };
+      /** @description Invalid ID or disabled subscription (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiError"];
+        };
+      };
+      /** @description Subscription missing or removed (SOURCE_NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiError"];
         };
       };
     };
