@@ -1,3 +1,18 @@
+import { SecretCodec, type StorageKeyring } from "./secretCodec.js";
+import {
+  configuredKeyring,
+  createEncryptionMetadataTable,
+  registerActiveStorageKey,
+  initializeDatabaseCodec,
+  readDatabaseCodec,
+  storageIdentity,
+} from "./encryptedStorage.js";
+export { SecretCodec, StorageEncryptionError, type StorageKeyring } from "./secretCodec.js";
+export {
+  initializeStorageKeyring,
+  readStorageKeyring,
+  rotateStorageKeyring,
+} from "./storageKeyring.js";
 import { NovelStorage } from "./novels.js";
 import { SourceQualityStorage } from "./sourceQuality.js";
 import type { DownloadTask, DownloadItem, SourceRecord, DownloadPlan } from "./records.js";
@@ -18,15 +33,34 @@ import path from "node:path";
 
 export type StorageDatabase = ReturnType<typeof createStorage>;
 
-export function createStorage(dataDir: string) {
+export function createStorage(dataDir: string, options: { keyring?: StorageKeyring } = {}) {
+  const ring = configuredKeyring(options.keyring, dataDir);
   mkdirSync(dataDir, { recursive: true });
   const db = new Database(path.join(dataDir, "mansou.sqlite"));
+  const state: { codec: SecretCodec | null } = { codec: null };
   try {
-    db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
-    migrate(db);
-    return new AppStorage(db);
+    db.transaction(() => {
+      state.codec = readDatabaseCodec(db, ring);
+      // 在同一写事务中判定格式，避免两个进程首次建库时交错判断。
+      if (
+        !state.codec &&
+        db
+          .prepare(
+            "select 1 from sqlite_master where type = 'table' and name not like 'sqlite_%' limit 1",
+          )
+          .get()
+      ) {
+        throw new Error("STORAGE_ENCRYPTION_MIGRATION_REQUIRED");
+      }
+      migrate(db);
+      state.codec ??= initializeDatabaseCodec(db, ring);
+      registerActiveStorageKey(db, state.codec);
+    }).immediate();
+    db.pragma("journal_mode = WAL");
+    return new AppStorage(db, state.codec!);
   } catch (error) {
+    state.codec?.destroy();
     db.close();
     throw error;
   }
@@ -37,21 +71,27 @@ class AppStorage {
   readonly novels: NovelStorage;
   readonly sourceQuality: SourceQualityStorage;
 
-  constructor(private readonly db: Database.Database) {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly codec: SecretCodec,
+  ) {
     this.auth = new AuthStorage(db);
-    this.novels = new NovelStorage(db);
-    this.sourceQuality = new SourceQualityStorage(db);
+    this.novels = new NovelStorage(db, codec);
+    this.sourceQuality = new SourceQualityStorage(db, codec);
   }
 
   close() {
     this.db.close();
+    this.codec.destroy();
   }
 
   getSetting<T>(key: string): T | undefined {
     const row = this.db.prepare("select value_json from app_settings where key = ?").get(key) as
       | { value_json: string }
       | undefined;
-    return row ? (JSON.parse(row.value_json) as T) : undefined;
+    return row
+      ? this.codec.decrypt<T>(row.value_json, storageIdentity("app_settings", key))
+      : undefined;
   }
 
   setSetting(key: string, value: unknown) {
@@ -59,14 +99,20 @@ class AppStorage {
       .prepare(
         "insert into app_settings(key, value_json, updated_at) values (?, ?, ?) on conflict(key) do update set value_json = excluded.value_json, updated_at = excluded.updated_at",
       )
-      .run(key, JSON.stringify(value), new Date().toISOString());
+      .run(
+        key,
+        this.codec.encrypt(value, storageIdentity("app_settings", key)),
+        new Date().toISOString(),
+      );
   }
 
   getPluginData(sourceKey: string, key: string) {
     const row = this.db
       .prepare("select value_json from plugin_data where source_key = ? and key = ?")
       .get(sourceKey, key) as { value_json: string } | undefined;
-    return row ? JSON.parse(row.value_json) : undefined;
+    return row
+      ? this.codec.decrypt(row.value_json, storageIdentity("plugin_data", sourceKey, key))
+      : undefined;
   }
 
   setPluginData(sourceKey: string, key: string, value: unknown) {
@@ -74,7 +120,12 @@ class AppStorage {
       .prepare(
         "insert into plugin_data(source_key, key, value_json, updated_at) values (?, ?, ?, ?) on conflict(source_key, key) do update set value_json = excluded.value_json, updated_at = excluded.updated_at",
       )
-      .run(sourceKey, key, JSON.stringify(value), new Date().toISOString());
+      .run(
+        sourceKey,
+        key,
+        this.codec.encrypt(value, storageIdentity("plugin_data", sourceKey, key)),
+        new Date().toISOString(),
+      );
   }
 
   deletePluginData(sourceKey: string, key: string) {
@@ -147,7 +198,12 @@ class AppStorage {
     const rows = this.db
       .prepare("select key, value_json from source_settings where source_key = ?")
       .all(sourceKey) as Array<{ key: string; value_json: string }>;
-    return Object.fromEntries(rows.map((row) => [row.key, JSON.parse(row.value_json)]));
+    return Object.fromEntries(
+      rows.map((row) => [
+        row.key,
+        this.codec.decrypt(row.value_json, storageIdentity("source_settings", sourceKey, row.key)),
+      ]),
+    );
   }
 
   setSourceSettings(sourceKey: string, values: Record<string, unknown>) {
@@ -158,7 +214,12 @@ class AppStorage {
     const tx = this.db.transaction(() => {
       this.db.prepare("delete from source_settings where source_key = ?").run(sourceKey);
       for (const [key, value] of Object.entries(values))
-        insert.run(sourceKey, key, JSON.stringify(value), now);
+        insert.run(
+          sourceKey,
+          key,
+          this.codec.encrypt(value, storageIdentity("source_settings", sourceKey, key)),
+          now,
+        );
     });
     tx();
   }
@@ -167,11 +228,13 @@ class AppStorage {
     this.db.prepare("delete from source_settings where source_key = ?").run(sourceKey);
   }
 
-  getCookieJar(sourceKey: string) {
+  getCookieJar<T = unknown>(sourceKey: string) {
     const row = this.db
       .prepare("select jar_json from source_cookies where source_key = ?")
       .get(sourceKey) as { jar_json: string } | undefined;
-    return row ? JSON.parse(row.jar_json) : null;
+    return row
+      ? this.codec.decrypt<T>(row.jar_json, storageIdentity("source_cookies", sourceKey))
+      : null;
   }
 
   setCookieJar(sourceKey: string, jar: unknown) {
@@ -179,14 +242,20 @@ class AppStorage {
       .prepare(
         "insert into source_cookies(source_key, jar_json, updated_at) values (?, ?, ?) on conflict(source_key) do update set jar_json = excluded.jar_json, updated_at = excluded.updated_at",
       )
-      .run(sourceKey, JSON.stringify(jar), new Date().toISOString());
+      .run(
+        sourceKey,
+        this.codec.encrypt(jar, storageIdentity("source_cookies", sourceKey)),
+        new Date().toISOString(),
+      );
   }
 
   listDownloads() {
     const rows = this.db
-      .prepare("select task_json from downloads order by created_at asc")
-      .all() as Array<{ task_json: string }>;
-    return rows.map((row) => JSON.parse(row.task_json) as DownloadTask);
+      .prepare("select id, task_json from downloads order by created_at asc")
+      .all() as Array<{ id: string; task_json: string }>;
+    return rows.map((row) =>
+      this.codec.decrypt<DownloadTask>(row.task_json, storageIdentity("downloads", row.id)),
+    );
   }
 
   listQueuedDownloadIds() {
@@ -199,17 +268,21 @@ class AppStorage {
   listComicDownloads(sourceKey: string, comicId: string) {
     const rows = this.db
       .prepare(
-        "select task_json from downloads where source_key = ? and comic_id = ? order by created_at asc",
+        "select id, task_json from downloads where source_key = ? and comic_id = ? order by created_at asc",
       )
-      .all(sourceKey, comicId) as Array<{ task_json: string }>;
-    return rows.map((row) => JSON.parse(row.task_json) as DownloadTask);
+      .all(sourceKey, comicId) as Array<{ id: string; task_json: string }>;
+    return rows.map((row) =>
+      this.codec.decrypt<DownloadTask>(row.task_json, storageIdentity("downloads", row.id)),
+    );
   }
 
   getDownload(id: string): DownloadTask | null {
     const row = this.db.prepare("select task_json from downloads where id = ?").get(id) as
       | { task_json: string }
       | undefined;
-    return row ? (JSON.parse(row.task_json) as DownloadTask) : null;
+    return row
+      ? this.codec.decrypt<DownloadTask>(row.task_json, storageIdentity("downloads", id))
+      : null;
   }
 
   saveDownload(task: DownloadTask) {
@@ -223,7 +296,7 @@ class AppStorage {
         String(task.comicId),
         String(task.episodeId ?? ""),
         String(task.status),
-        JSON.stringify(task),
+        this.codec.encrypt(task, storageIdentity("downloads", String(task.id))),
         String(task.createdAt),
         String(task.updatedAt),
       );
@@ -233,14 +306,16 @@ class AppStorage {
     const row = this.db
       .prepare("select plan_json from download_plans where task_id = ?")
       .get(id) as { plan_json: string } | undefined;
-    return row ? (JSON.parse(row.plan_json) as DownloadPlan) : undefined;
+    return row
+      ? this.codec.decrypt<DownloadPlan>(row.plan_json, storageIdentity("download_plans", id))
+      : undefined;
   }
   saveDownloadPlan(id: string, plan: DownloadPlan) {
     this.db
       .prepare(
         "insert into download_plans(task_id, plan_json) values (?, ?) on conflict(task_id) do update set plan_json = excluded.plan_json",
       )
-      .run(id, JSON.stringify(plan));
+      .run(id, this.codec.encrypt(plan, storageIdentity("download_plans", id)));
   }
   deleteDownload(id: string) {
     this.db.transaction(() => {
@@ -268,7 +343,7 @@ class AppStorage {
           String(task.comicId),
           String(task.episodeId ?? ""),
           String(task.status),
-          JSON.stringify(task),
+          this.codec.encrypt(task, storageIdentity("downloads", String(task.id))),
           String(task.createdAt),
           String(task.updatedAt),
         );
@@ -356,7 +431,7 @@ class AppStorage {
   }
 }
 
-function migrate(db: Database.Database) {
+export function migrate(db: Database.Database) {
   db.exec(`
     create table if not exists schema_migrations (
       version integer primary key,
@@ -532,4 +607,12 @@ function migrate(db: Database.Database) {
       `);
     })();
   }
+  if (version < 12) {
+    createEncryptionMetadataTable(db);
+    db.exec("insert into schema_migrations(version, applied_at) values (12, datetime('now'))");
+  }
 }
+
+export { copyEncryptedStorage, StorageMigrationError } from "./storageMigration.js";
+
+export { verifyEncryptedStorage } from "./verifyStorage.js";

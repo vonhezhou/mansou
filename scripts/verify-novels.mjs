@@ -1,3 +1,4 @@
+import { temporaryStorageKey } from "./lib/temporary-storage-key.mjs";
 import { zipEntries } from "./lib/read-zip.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -33,6 +34,7 @@ if (image) assert.equal(process.platform, "linux", "Docker 验收模式需要 Li
 const entry = path.resolve(value("--server-entry", path.join(root, "apps/server/dist/server.js")));
 const dataDir = await mkdtemp(path.join(tmpdir(), "mansou-novels-acceptance-"));
 const backupDir = `${dataDir}-restored`;
+const storageKey = await temporaryStorageKey();
 const containerName = `mansou-novel-verify-${path
   .basename(dataDir)
   .replace(/[^a-z0-9-]/gi, "")
@@ -165,6 +167,7 @@ async function startServer() {
     HOST: "127.0.0.1",
     PORT: "0",
     MANSOU_DATA_DIR: image ? "/data" : dataDir,
+    MANSOU_STORAGE_KEY_FILE: image ? "/run/mansou-validation-keys/keyring.json" : storageKey.file,
     MANSOU_ACCESS_TOKEN: "",
     MANSOU_PROXY: "",
     MANSOU_NO_PROXY: "*",
@@ -184,6 +187,8 @@ async function startServer() {
         `${process.getuid()}:${process.getgid()}`,
         "--mount",
         `type=bind,src=${dataDir},dst=/data`,
+        "--mount",
+        `type=bind,src=${storageKey.directory},dst=/run/mansou-validation-keys,readonly`,
         ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
         image,
       ]
@@ -558,6 +563,7 @@ try {
   await Promise.all([
     rm(dataDir, { recursive: true, force: true }),
     rm(backupDir, { recursive: true, force: true }),
+    storageKey.close(),
   ]);
   if (samples.length) report.rssPeakMiB = Math.max(...samples.map((sample) => sample.rssMiB));
   if (health.length) {

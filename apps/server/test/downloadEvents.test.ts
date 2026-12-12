@@ -153,7 +153,14 @@ it("serializes once per broadcast for multiple SSE subscribers without cloning t
   const clone = vi.spyOn(globalThis, "structuredClone");
   for (let completed = 1; completed <= 100; completed++) progress({ completed });
   vi.advanceTimersByTime(100);
-  expect(stringify.mock.calls.filter(([value]) => Array.isArray(value))).toHaveLength(1);
+  // 加密存储也会序列化 AAD 数组；这里只统计实际任务广播快照。
+  expect(
+    stringify.mock.calls.filter(
+      ([value]) =>
+        Array.isArray(value) &&
+        value.some((item) => item && typeof item === "object" && item.id === taskId),
+    ),
+  ).toHaveLength(1);
   expect(clone).not.toHaveBeenCalled();
   clients.forEach((client) => {
     expect(client).toHaveBeenCalledOnce();

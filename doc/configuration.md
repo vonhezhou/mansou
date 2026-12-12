@@ -39,16 +39,17 @@ pnpm start
 
 ## 源与运行时
 
-| 变量                               | 默认值                                                                  | 说明                                                                           |
-| ---------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `MANSOU_DATA_DIR`                  | 当前工作目录下的 `data/`                                                | 数据根目录，建议使用绝对路径                                                   |
-| `MANSOU_SOURCE_LIST_URL`           | `https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json` | 外部插件源索引                                                                 |
-| `MANSOU_SOURCE_CDN_BASE_URL`       | 空                                                                      | 源脚本下载的 CDN 基地址                                                        |
-| `MANSOU_APP_VERSION`               | `1.15.0`                                                                | 插件兼容层声明的 Venera API 版本，**不是漫搜版本**；不要为跳过版本检查随意调高 |
-| `MANSOU_LOCALE`                    | `zh_CN`                                                                 | 插件运行时语言区域                                                             |
-| `MANSOU_REQUEST_TIMEOUT_MS`        | `60000`                                                                 | 网络请求超时，毫秒                                                             |
-| `MANSOU_PLUGIN_CALL_TIMEOUT_MS`    | 请求超时值                                                              | 单次插件调用超时，毫秒；超时会终止相应实例，后续需要重载                       |
-| `MANSOU_PLUGIN_SOURCE_CONCURRENCY` | `4`                                                                     | 单源插件调用并发上限                                                           |
+| 变量                               | 默认值                                                                  | 说明                                                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `MANSOU_DATA_DIR`                  | 当前工作目录下的 `data/`                                                | 数据根目录，建议使用绝对路径                                                                          |
+| `MANSOU_STORAGE_KEY_FILE`          | 无，必须显式提供                                                        | 绝对路径的独立密钥文件，Unix 权限应为 `0600`，不能位于数据目录内；见[存储加密](storage-encryption.md) |
+| `MANSOU_SOURCE_LIST_URL`           | `https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json` | 外部插件源索引                                                                                        |
+| `MANSOU_SOURCE_CDN_BASE_URL`       | 空                                                                      | 源脚本下载的 CDN 基地址                                                                               |
+| `MANSOU_APP_VERSION`               | `1.15.0`                                                                | 插件兼容层声明的 Venera API 版本，**不是漫搜版本**；不要为跳过版本检查随意调高                        |
+| `MANSOU_LOCALE`                    | `zh_CN`                                                                 | 插件运行时语言区域                                                                                    |
+| `MANSOU_REQUEST_TIMEOUT_MS`        | `60000`                                                                 | 网络请求超时，毫秒                                                                                    |
+| `MANSOU_PLUGIN_CALL_TIMEOUT_MS`    | 请求超时值                                                              | 单次插件调用超时，毫秒；超时会终止相应实例，后续需要重载                                              |
+| `MANSOU_PLUGIN_SOURCE_CONCURRENCY` | `4`                                                                     | 单源插件调用并发上限                                                                                  |
 
 运行时只使用 Worker 执行，Worker 内使用 VM；这不构成操作系统级安全隔离。当前没有可切换的插件隔离模式。源兼容限制见 [源兼容记录](source_compatibility.md)。
 

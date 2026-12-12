@@ -1,7 +1,5 @@
-import path from "node:path";
 import { Cookie, CookieJar, SerializedCookieJar } from "tough-cookie";
 import type { StorageDatabase } from "@mansou/storage";
-import { ensureDir, readJson, writeJson } from "./fs.js";
 
 export class SourceCookieStore {
   private readonly jars = new Map<string, CookieJar>();
@@ -17,9 +15,8 @@ export class SourceCookieStore {
     const cached = this.jars.get(sourceKey);
     if (cached) return cached;
 
-    const serialized =
-      this.storage?.getCookieJar(sourceKey) ??
-      (await readJson<SerializedCookieJar | null>(this.filePath(sourceKey), null));
+    // 旧 JSON 文件只能由显式导入命令迁移，运行时不能回读明文或复活已清除的 Cookie。
+    const serialized = this.storage.getCookieJar<SerializedCookieJar>(sourceKey);
     const jar = serialized ? CookieJar.deserializeSync(serialized) : new CookieJar();
     this.jars.set(sourceKey, jar);
     return jar;
@@ -28,11 +25,7 @@ export class SourceCookieStore {
   async save(sourceKey: string) {
     sourceKey = this.scope ?? sourceKey;
     const jar = await this.getJar(sourceKey);
-    if (this.storage) {
-      this.storage.setCookieJar(sourceKey, jar.serializeSync());
-      return;
-    }
-    await writeJson(this.filePath(sourceKey), jar.serializeSync());
+    this.storage.setCookieJar(sourceKey, jar.serializeSync());
   }
 
   async list(sourceKey: string) {
@@ -63,22 +56,13 @@ export class SourceCookieStore {
     sourceKey = this.scope ?? sourceKey;
     const jar = await this.getJar(sourceKey);
     await jar.removeAllCookies();
-    if (this.storage) {
-      this.storage.setCookieJar(sourceKey, jar.serializeSync());
-      return;
-    }
-    await ensureDir(path.join(this.dataDir, "cookies"));
-    await writeJson(this.filePath(sourceKey), jar.serializeSync());
+    this.storage.setCookieJar(sourceKey, jar.serializeSync());
   }
 
   async restore(sourceKey: string, snapshot: SerializedCookieJar | undefined) {
     sourceKey = this.scope ?? sourceKey;
     this.jars.set(sourceKey, snapshot ? CookieJar.deserializeSync(snapshot) : new CookieJar());
     await this.save(sourceKey);
-  }
-
-  private filePath(sourceKey: string) {
-    return path.join(path.join(this.dataDir, "cookies"), `${encodeURIComponent(sourceKey)}.json`);
   }
 }
 

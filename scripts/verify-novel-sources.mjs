@@ -1,3 +1,4 @@
+import { temporaryStorageKey } from "./lib/temporary-storage-key.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
@@ -28,6 +29,8 @@ globalThis.fetch = async (input, options) => {
   return nativeFetch(input, options);
 };
 const dataDir = await mkdtemp(path.join(tmpdir(), "mansou-source-verification-"));
+const storageKey = await temporaryStorageKey();
+process.env.MANSOU_STORAGE_KEY_FILE = storageKey.file;
 const config = { ...readConfig(), dataDir, requestTimeoutMs: timeoutMs };
 const context = createApplication(config, readAuthConfig({ AUTH_MODE: "none" }), (error) =>
   console.error(error),
@@ -127,6 +130,7 @@ try {
   await context.close();
   globalThis.fetch = nativeFetch;
   await rm(dataDir, { recursive: true, force: true });
+  await storageKey.close();
   report.finishedAt = new Date().toISOString();
   await save();
   console.log(JSON.stringify({ report: output, passed: report.passed }));

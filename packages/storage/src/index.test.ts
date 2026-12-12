@@ -61,7 +61,7 @@ describe("storage migrations", () => {
           ]);
           expect(
             reopened.prepare("select max(version) as version from schema_migrations").get(),
-          ).toEqual({ version: 11 });
+          ).toEqual({ version: 12 });
           expect(
             reopened.prepare("select name from sqlite_master where name = 'novel_records'").get(),
           ).toEqual({ name: "novel_records" });

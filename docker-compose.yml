@@ -5,6 +5,7 @@ services:
       - "${MANSOU_BIND:-127.0.0.1}:3210:3210"
     environment:
       MANSOU_DATA_DIR: /data
+      MANSOU_STORAGE_KEY_FILE: /run/secrets/mansou-storage-keyring.json
       AUTH_MODE: ${AUTH_MODE:-required}
       AUTH_ORIGIN: ${AUTH_ORIGIN:-}
       AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-86400}
@@ -14,4 +15,10 @@ services:
       MANSOU_NO_PROXY: ${MANSOU_NO_PROXY:-}
     volumes:
       - ./data:/data
+      - type: bind
+        source: ${MANSOU_STORAGE_KEY_FILE:?Set an existing absolute keyring file path outside the data directory}
+        target: /run/secrets/mansou-storage-keyring.json
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped

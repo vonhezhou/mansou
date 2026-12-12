@@ -2,6 +2,8 @@
 
 需要 Docker Engine 和 Docker Compose v2。以下命令在克隆后的仓库根目录执行；当前通过源码构建镜像。完整环境变量说明见 [配置参考](configuration.md)。
 
+首次启动必须先准备独立密钥文件，旧明文库先离线生成并核验加密副本，见[存储加密部署与恢复](storage-encryption.md)。Compose 的 `MANSOU_STORAGE_KEY_FILE` 为宿主机绝对路径，只读挂到容器；不会自动生成或创建缺失文件。
+
 ## VPS 公网部署
 
 ```bash
@@ -157,9 +159,11 @@ pnpm --filter @mansou/server storage backup
 pnpm --filter @mansou/server storage import-json
 ```
 
-`storage backup` 直接复制 `mansou.sqlite`，不执行在线 SQLite 快照，也不包含插件、缓存和下载文件。因此只应在服务已正常停止、数据库连接关闭后使用；不能将其视为运行中数据库的完整一致性备份。`storage restore <备份文件路径>` 同样需要先停止服务，使用与服务一致的 `MANSOU_DATA_DIR`，且不要留下来自另一份数据库的 WAL/SHM 文件。
+`storage backup` 先认证核验加密数据，再以限制权限且不覆盖已有文件的方式复制 `mansou.sqlite`，不执行在线 SQLite 快照，也不包含插件、缓存和下载文件。因此只应在服务已正常停止、数据库连接关闭后使用；不能将其视为运行中数据库的完整一致性备份。`storage restore <备份文件路径>` 同样需要先停止服务，使用与服务一致的 `MANSOU_DATA_DIR`，且不要留下来自另一份数据库的 WAL/SHM 文件。
 
 管理员密码恢复见 [鉴权说明](auth.md)。
+
+恢复前会核验匹配密钥和备份完整性，再原子替换主库。密钥必须独立备份；新加密库不能只回退到旧版镜像。详细迁移、轮换和恢复步骤见[存储加密](storage-encryption.md)。
 
 ## NUC 测试部署
 

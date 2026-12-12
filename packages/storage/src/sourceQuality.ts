@@ -1,8 +1,13 @@
+import type { SecretCodec } from "./secretCodec.js";
+import { storageIdentity } from "./encryptedStorage.js";
 import type Database from "better-sqlite3";
 
 /** 质量记录与源类型、身份绑定；同步事务保证并发完成的操作不会覆盖计数。 */
 export class SourceQualityStorage {
-  constructor(private readonly db: Database.Database) {}
+  constructor(
+    private readonly db: Database.Database,
+    private readonly codec: SecretCodec,
+  ) {}
 
   transaction<T>(work: () => T): T {
     return this.db.transaction(work).immediate();
@@ -48,7 +53,9 @@ export class SourceQualityStorage {
     const row = this.db
       .prepare("select value_json from source_quality where kind = ? and source_key = ?")
       .get(kind, key) as { value_json: string } | undefined;
-    return row ? (JSON.parse(row.value_json) as T) : undefined;
+    return row
+      ? this.codec.decrypt<T>(row.value_json, storageIdentity("source_quality", kind, key))
+      : undefined;
   }
 
   update<T>(kind: string, key: string, change: (current: T | undefined) => T | undefined) {
@@ -61,7 +68,7 @@ export class SourceQualityStorage {
             `insert into source_quality(kind, source_key, value_json) values (?, ?, ?)
         on conflict(kind, source_key) do update set value_json = excluded.value_json`,
           )
-          .run(kind, key, JSON.stringify(value));
+          .run(kind, key, this.codec.encrypt(value, storageIdentity("source_quality", kind, key)));
         return value;
       })
       .immediate();

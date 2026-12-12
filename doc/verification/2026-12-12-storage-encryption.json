@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-12",
+  "baseCommit": "d0d872f4313e9f7e1adfe8b9d9dd94e4c21d984d",
+  "status": "validated-not-deployed",
+  "schemaVersion": 12,
+  "encryptionFormatVersion": 1,
+  "algorithm": "AES-256-GCM",
+  "keyDerivation": "HKDF-SHA256 with per-database identity",
+  "scope": "Sensitive JSON columns; not whole-database or filesystem encryption",
+  "checks": {
+    "build": true,
+    "lint": true,
+    "typecheck": true,
+    "tests": {
+      "passed": 729,
+      "packageCounts": [2, 130, 37, 219, 20, 321]
+    },
+    "cli": {
+      "keyInitNoOverwrite": true,
+      "nonDestructiveMigration": true,
+      "applicationReopenAndAdminHashPreserved": true,
+      "rotationNewKeyOnly": true,
+      "missingKeyRejected": true,
+      "tamperRejected": true,
+      "backupRestore": true,
+      "wrongKeyRestorePreservesDatabase": true,
+      "existingBackupNoOverwrite": true,
+      "activeWalRejected": true
+    },
+    "novelRecovery": {
+      "chapters": 120,
+      "pauseKillResumeFailureAndRecovery": true,
+      "backupRestoreToNewDirectory": true,
+      "outputSha256": "11652c039d60d24af518f6d370387c24ab7225fb2bfd0772c56c221f1f63b344",
+      "passed": true
+    },
+    "composeConfiguration": {
+      "remoteParserValidated": true,
+      "readOnlyKeyMount": true,
+      "missingHostPathNotCreated": true,
+      "serviceNotStarted": true
+    },
+    "linuxSourceOverlay": {
+      "passed": true,
+      "node": "v22.23.5",
+      "realHttp": true,
+      "realPluginWorker": true,
+      "passwordLogin": true,
+      "failedLoginPreservesAccount": true,
+      "encryptedAtRest": true,
+      "restartRestoresAccount": true,
+      "missingRotatedKeyRejectedAtStartup": true,
+      "logoutClearsAccount": true,
+      "keyFileOutsideData": true,
+      "initialEncryptedRecords": 8,
+      "finalVerified": true
+    },
+    "candidateImage": {
+      "passed": true,
+      "node": "v22.23.5",
+      "realHttp": true,
+      "realPluginWorker": true,
+      "passwordLogin": true,
+      "failedLoginPreservesAccount": true,
+      "encryptedAtRest": true,
+      "restartRestoresAccount": true,
+      "missingRotatedKeyRejectedAtStartup": true,
+      "logoutClearsAccount": true,
+      "keyFileOutsideData": true,
+      "initialEncryptedRecords": 8,
+      "finalVerified": true
+    }
+  },
+  "candidate": {
+    "tag": "mansou:encrypted-storage-0b9810a7170c-20261212",
+    "id": "sha256:6c5c0e97864311a26a12312b42c8da4992d71f2b7a4b69006016efe79ddfb28a",
+    "baseline": "sha256:98e6e85b8dcd2bf51ef44add95b74f1f4253033e0cb791efee23c3806be419f5",
+    "node": "v22.23.5",
+    "payloadSha256": "0b9810a7170cfa737eee1a1cfc7dea1dec8813ccd0fe448c72956dc0da7296aa",
+    "files": {
+      "storage/index.js": "1c9e1280b42ca27f6e68fc0efc759032abb237275137ce775c08fb839e208354",
+      "storage/novels.js": "15ab9a234a49005038f9fb09192e47076768471099e13b40a0073a1b64ff390d",
+      "storage/sourceQuality.js": "e0bac126b45de812854460c7f6acdd668c63cee46ebd24fe5b8e3a908390c720",
+      "storage/secretCodec.js": "a4b905787a79bf1147d1422f4bc8638ee767b7bd8f104c57dc0293446bdaadec",
+      "storage/storageKeyring.js": "d118164928ceb62cfbdd22eb093ec3c7cd1dc0b89c5ed4e1d1c2613c07163da1",
+      "storage/encryptedStorage.js": "32f73ae9e1a9a3f097db1626cf14baeecb0f0bb7699b5884f6bd100806c3bc1d",
+      "storage/storageMigration.js": "00f8a859da36dab42413994645153542fe750b29fe464ab3b9a18c0b67ea2f19",
+      "storage/verifyStorage.js": "a4ac63e23e8b029ecfd56b7d04907b029b3fd2378541bd8b221f2a466d21711c",
+      "runtime/host/cookieStore.js": "256a6d73055027e0a5812218e0a31e61ab667665766201fd97c4e4a19765e126",
+      "storage-cli.js": "9a81c1b0f2ef79f7fbe3a06470a97f188d813bac2b6caba3a00e4e0b54c49a5c"
+    }
+  },
+  "deploymentSafety": {
+    "sharedContainerIdImageStartedAtUnchanged": true,
+    "candidateOriginalLayersPreserved": true,
+    "existingMcpPreserved": true,
+    "ownedTestContainersAndOverlaysRemoved": true,
+    "candidateAndRollbackImagesRetained": true,
+    "productionKeyGenerated": false,
+    "sharedDatabaseMigrated": false,
+    "sharedDatabaseSnapshotMigrationRehearsed": false
+  },
+  "initialFailuresAndResolution": [
+    {
+      "kind": "implementation",
+      "failure": "Type boundary and import compilation errors",
+      "resolution": "Fixed types and imports; final build and typecheck pass"
+    },
+    {
+      "kind": "environment",
+      "failure": "Worker loaded old dist while tests used source",
+      "resolution": "Built all production packages before final tests; no skips"
+    },
+    {
+      "kind": "test-instrumentation",
+      "failure": "SSE serialization spy counted encryption AAD arrays",
+      "resolution": "Scoped assertion to task broadcast payload; one serialization and identical bytes remain required"
+    },
+    {
+      "kind": "implementation",
+      "failure": "Backup verification treated parent directory as deployment data root",
+      "resolution": "Limited root isolation check to actual service startup; added regression and CLI backup/restore passed"
+    },
+    {
+      "kind": "environment",
+      "failure": "Local Docker CLI absent",
+      "resolution": "Validated Compose and immutable Linux candidate on isolated remote containers"
+    },
+    {
+      "kind": "test-instrumentation",
+      "failure": "CLI root dependency resolution, Compose absent false field, cleanup start field name",
+      "resolution": "Corrected harness according to actual module/config/snapshot shape; resumed read checks without replaying successful mutations"
+    }
+  ],
+  "limits": [
+    "Historical plaintext files and backups are not automatically encrypted or securely erased.",
+    "Metadata, plugin scripts, caches, downloaded files and logs are outside this column encryption scope.",
+    "Does not prevent compromised server processes, matching-key theft or same-record replay.",
+    "No shared-service deployment or actual shared-database migration yet.",
+    "Fbooks source account and dynamic-settings UI are not implemented in this stage."
+  ],
+  "documentationAndSkillsReview": {
+    "documentationUpdated": true,
+    "newSkillRequired": false,
+    "reason": "Project-specific storage and deployment rules belong in existing documentation and lessons."
+  }
+}

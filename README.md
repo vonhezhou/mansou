@@ -15,6 +15,7 @@
 - **下载管理**：单章或全本下载、暂停与继续、失败重试、任务恢复、CBZ 导出。
 - **自托管**：SQLite 持久化、图片代理与缓存、Docker Compose 部署。
 - **访问控制**：可信局域网免登录，或单管理员登录、会话管理及 API Token。
+- **敏感存储加密**：源账号、Cookie、会话及相关 JSON 数据使用认证加密，独立密钥管理、迁移与恢复见[存储加密](doc/storage-encryption.md)。
 
 当前不提供完整阅读器、阅读进度同步或多用户账号体系。需要 WebView、交互式验证码等能力的插件可能无法使用；第三方源的可用性也受网络和站点变更影响。
 
@@ -30,12 +31,13 @@ cd mansou
 cp .env.example .env
 ```
 
-将 `.env` 中以下三项调整为：
+先完成[Docker 密钥初始化](doc/storage-encryption.md#docker-密钥初始化)，再将 `.env` 中以下配置调整为：
 
 ```dotenv
 AUTH_MODE=none
 AUTH_ORIGIN=
 MANSOU_BIND=0.0.0.0
+MANSOU_STORAGE_KEY_FILE=/绝对路径/独立密钥目录/keyring.json
 ```
 
 启动服务：
@@ -74,6 +76,11 @@ cd mansou
 corepack enable
 pnpm install --frozen-lockfile
 pnpm build
+export MANSOU_STORAGE_KEY_FILE="$HOME/.config/mansou-secrets/keyring.json"
+# 仅全新环境执行一次；旧库先按迁移指引处理。
+mkdir -p "$HOME/.config/mansou-secrets"
+chmod 700 "$HOME/.config/mansou-secrets"
+pnpm --filter @mansou/server storage key-init "$MANSOU_STORAGE_KEY_FILE"
 pnpm dev
 ```
 
@@ -82,6 +89,8 @@ pnpm dev
 源码运行默认免登录，开发服务会监听网络接口，请在可信环境中运行。Node.js 不自动读取 `.env`，需要显式导出环境变量。源码运行的数据默认位于 `apps/server/data/`，不同于 Compose 的仓库根目录 `data/`。
 
 构建后可执行 `pnpm start`，由服务端在 `http://localhost:3210` 同时提供网页和 API。登录模式的开发配置见 [部署说明](doc/deployment.md#本地开发)。
+
+已有数据升级前必须先[离线迁移并验证加密副本](doc/storage-encryption.md#首次初始化与迁移)，不能直接用新版启动旧明文库。密钥独立备份，不能随普通数据备份一起打包。
 
 ## 配置与文档
 
@@ -92,7 +101,7 @@ pnpm dev
 | [部署说明](doc/deployment.md)             | Docker、NAS/VPS、HTTPS、升级与备份恢复     |
 | [配置参考](doc/configuration.md)          | 环境变量、默认值、数据目录与代理           |
 | [鉴权说明](doc/auth.md)                   | 管理员初始化、API Token、密码恢复          |
-| [第三方接入](doc/third-party-api.md)       | 搜索、详情、异步整本下载及文件交付示例     |
+| [第三方接入](doc/third-party-api.md)      | 搜索、详情、异步整本下载及文件交付示例     |
 | [API 文档](doc/api.md)                    | OpenAPI 契约、请求与响应、SSE              |
 | [服务端架构](doc/server_architecture.md)  | 领域服务、插件运行时与存储边界             |
 | [前端架构](doc/web_architecture.md)       | 网页结构与交互约定                         |

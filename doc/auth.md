@@ -27,7 +27,9 @@ pnpm --filter @mansou/server admin init
 
 初始化命令与 Server 必须使用同一个 `MANSOU_DATA_DIR`。源码下 server 命令默认使用 `apps/server/data`；容器默认使用 `/data`。Node.js 不自动加载 `.env`，源码启动时需要显式导出环境变量。
 
-SQLite 只保存 Argon2id 密码哈希（随机盐，19 MiB 内存、2 次迭代、并行度 1）。账号、会话和 API Token 位于现有 `mansou.sqlite`，不增加独立数据库服务。
+管理员密码在 SQLite 中只保存 Argon2id 密码哈希（随机盐，19 MiB 内存、2 次迭代、并行度 1）。账号、会话和 API Token 位于现有 `mansou.sqlite`，不增加独立数据库服务。
+
+源账号密码、Cookie 和会话等可解密敏感内容采用[服务端存储加密](storage-encryption.md)，与管理员密码哈希和服务器认证分开管理。初始化管理员之前也必须准备独立密钥；旧库先显式迁移。
 
 ## 浏览器登录
 
