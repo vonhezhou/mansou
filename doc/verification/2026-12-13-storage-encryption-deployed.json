@@ -1,0 +1,89 @@
+{
+  "passed": true,
+  "imageId": "sha256:6c5c0e97864311a26a12312b42c8da4992d71f2b7a4b69006016efe79ddfb28a",
+  "schemaVersion": 12,
+  "migrationBeforeStartupAllLogicalTableDigestsExact": true,
+  "postStartupProtectedStateExactAndKnownRefreshesValidated": true,
+  "existingStoredSourceAccountRows": 0,
+  "authTableDigestsExact": true,
+  "existingFilesExact": true,
+  "noActiveTasksAtStop": true,
+  "nodeVersionPreserved": true,
+  "existingMcpPreserved": true,
+  "environmentOnlyAddedKeyPath": true,
+  "portsAndExistingMountsExact": true,
+  "keyReadOnlyMounted": true,
+  "otherContainersUnchanged": true,
+  "offlineBackupSha256": "bb12743254e129be37b40b3eb90a035bddd5a71a94b55e607adae48783f1cc90",
+  "encryptedRecords": 757,
+  "sharedServiceDeployed": true,
+  "health": true,
+  "existingEnabledSourcesLoaded": false,
+  "novelSourcesEndpoint": true,
+  "existingContractPreserved": true,
+  "unknownSource404": false,
+  "initialFailures": [
+    {
+      "classification": "deployment-instrumentation",
+      "reason": "Health was still starting at original 30-second observation cutoff. Service later became healthy without restart or redeployment.",
+      "resolution": "Preserved initial failure and resumed only post-start read checks."
+    },
+    {
+      "classification": "verification-scope",
+      "reason": "Whole-row equality also detected existing startup metadata timestamps, LANraragi cache timestamps, and __cflb/lastAccessed cookie refreshes.",
+      "resolution": "Verified exact changed fields against source init/upsert/HTTP cookie persistence code; all other data remains strict."
+    },
+    {
+      "classification": "environment",
+      "reason": "NUC host-to-published-port HTTP closed connection; Mac external entry and container-loopback HTTP succeed.",
+      "resolution": "Verified via both working real HTTP entry points; existing network configuration unchanged."
+    },
+    {
+      "classification": "environment",
+      "reason": "WAL snapshot opened readonly under readonly container directory could not create SQLite auxiliary files.",
+      "resolution": "Used a private writable snapshot directory while keeping SQLite source readonly; input database SHA-256 unchanged; actual original stayed untouched."
+    }
+  ],
+  "unknownRoute404": true,
+  "preexistingContractLimitation": {
+    "request": "GET /sources/{unknown}/auth",
+    "actualStatus": 500,
+    "expectedStatus": 404,
+    "unchangedErrorMapping": true,
+    "fixed": false
+  },
+  "date": "2026-12-13",
+  "status": "deployed-with-external-source-and-contract-limitations",
+  "sourceCommit": "f5d39e3",
+  "sourceLoadLimitation": {
+    "affectedSource": "ComicWalker",
+    "errorCode": "PLUGIN_NETWORK_ERROR",
+    "scriptAndEnabledStatePreserved": true,
+    "allEnabledSourcesLoaded": false,
+    "reloadNotRetried": true
+  },
+  "keyBackup": {
+    "independentPrimaryAndBackupDirectories": true,
+    "separateMachineBackup": true,
+    "mode": "0600",
+    "gitIgnored": true,
+    "noKeyInPublicEvidence": true
+  },
+  "temporaryCopiesRemoved": true,
+  "offlineRollbackBackupRetained": true,
+  "coldRecovery": {
+    "newContainerOpenedEncryptedDatabase": true,
+    "protectedStateVerified": true,
+    "additionalRestartNotRun": "New-container deployment already tests cold startup; no repeated community source initialization to hide upstream failure."
+  },
+  "validationScope": {
+    "previousImplementationTests": 729,
+    "deployment": "Offline real-data migration with strict complete logical equality before startup; post-start protected equality and individually validated startup refresh fields; real HTTP success plus unknown-route error.",
+    "notRun": [
+      "Real third-party account login",
+      "Community searches/downloads",
+      "Additional full test suite because production code unchanged"
+    ]
+  },
+  "skillsAssessment": "Existing architecture and validation workflows sufficient; deployment observations added to project documentation, no new skill."
+}
