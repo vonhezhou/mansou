@@ -91,6 +91,7 @@ export interface SearchOptions extends RuntimeOptions {
   timeoutMs: number;
   concurrency: number;
   maxConcurrency?: number;
+  boostDelayMs?: number;
   sourceGroup?: (source: RegisteredSource) => string;
   deferSource?: (source: RegisteredSource) => boolean;
   signal?: AbortSignal;

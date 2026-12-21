@@ -1,9 +1,10 @@
-// 同一站点串行轮转。首个命中前每 500ms 增开一个槽位，命中后让在途请求自然结束。
+// 同一站点串行轮转。首个命中前按间隔增开一个槽位，命中后让在途请求自然结束。
 export function runSearchQueue<T>(
   sources: T[],
   options: {
     concurrency: number;
     maxConcurrency?: number;
+    boostDelayMs?: number;
     sourceGroup?: (source: T) => string;
     deferSource?: (source: T) => boolean;
     signal?: AbortSignal;
@@ -60,7 +61,7 @@ export function runSearchQueue<T>(
           timer = undefined;
           limit++;
           pump();
-        }, 500);
+        }, options.boostDelayMs ?? 500);
       }
     }
     pump();

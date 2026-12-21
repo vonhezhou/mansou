@@ -999,3 +999,16 @@ it("小说自定义目录写入成品，重启后保留路径并按目录区分�
     task.id,
   );
 });
+
+it("停用订阅后聚合跳过其书源，显式请求仍执行启用检查", async () => {
+  const env = await setup();
+  const settings = { name: "合集", url: "https://novels.test/subscription", enabled: false };
+  const state = await env.sources.saveSubscription(settings);
+  const id = state.sources[0].id;
+  expect((await env.sources.search("测试", 1)).totalSources).toBe(0);
+  expect(() => env.sources.search("测试", 1, [id])).toThrow(/尚未启用/);
+  await env.sources.saveSubscription({ ...settings, enabled: true }, state.subscriptions[1].id);
+  const result = await env.sources.search("测试", 1, [id, id]);
+  expect(result.totalSources).toBe(1);
+  expect(result.sources[0].sourceId).toBe(id);
+});

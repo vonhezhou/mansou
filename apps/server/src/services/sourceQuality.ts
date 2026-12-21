@@ -102,6 +102,8 @@ export class SourceQualityService {
     string,
     { kind: SourceKind; key: string; controller: AbortController; finished: Promise<void> }
   >();
+  // 只用于同分未知源的轮换。被取消的请求不写质量样本，也不必每次从同一批源开始。
+  private readonly lastStarted = new Map<string, number>();
   private closed = false;
   private networkFailures: Array<{ identity: string; time: number }> = [];
 
@@ -182,6 +184,11 @@ export class SourceQualityService {
       finish = resolve;
     });
     this.active.set(token, { kind, key, controller, finished });
+    const identity = `${kind}:${key}`;
+    this.lastStarted.delete(identity);
+    this.lastStarted.set(identity, now);
+    if (this.lastStarted.size > 2000)
+      this.lastStarted.delete(this.lastStarted.keys().next().value!);
     try {
       return await this.calls.run({ kind, key, token, probe, controller }, () =>
         this.withSignal(combined, () => work(combined)),
@@ -236,6 +243,7 @@ export class SourceQualityService {
       return;
     }
     this.cancel(kind, key);
+    this.lastStarted.delete(`${kind}:${key}`);
     this.db.update<QualityRecord>(kind, key, (current) =>
       current?.version === version
         ? current
@@ -245,6 +253,7 @@ export class SourceQualityService {
 
   delete(kind: SourceKind, key: string) {
     this.cancel(kind, key);
+    this.lastStarted.delete(`${kind}:${key}`);
     this.db.delete(kind, key);
   }
 
@@ -475,25 +484,33 @@ export class SourceQualityService {
     const probe = !includeIsolated ? due[0] : undefined;
     const skipped = scored.filter((item) => !includeIsolated && guarded(item) && item !== probe);
     // 搜索优先级独立于展示评分。用平滑后的非空率和速度估计快速命中的机会。
-    const priority = (item: (typeof scored)[number]) => {
+    const rank = (item: (typeof scored)[number]) => {
       const search = item.quality.operations.find((op) => op.operation === "search");
       const hits = (search?.nonemptyCount ?? 0) + 1;
       const attempts = (search?.successCount ?? 0) + (search?.failureCount ?? 0) + 2;
       const speed = 1 / (1 + (search?.successCount ? search.meanMs : 3000) / 1500);
-      return (
+      const priority =
         0.5 * item.quality.score +
         ((50 * hits) / attempts) * speed +
-        Math.min(10, preferences[item.key] ?? 0)
-      );
+        Math.min(10, preferences[item.key] ?? 0);
+      const lastStarted =
+        !search?.successCount && !search?.failureCount
+          ? (this.lastStarted.get(`${kind}:${item.key}`) ?? 0)
+          : 0;
+      return { ...item, priority, lastStarted };
     };
     const queued = scored
       .filter((item) => !guarded(item))
-      .map((item) => ({ ...item, priority: priority(item) }))
-      .sort((a, b) => b.priority - a.priority);
+      .map(rank)
+      .sort((a, b) => b.priority - a.priority || a.lastStarted - b.lastStarted);
     // 探索从第二批开始，不抢占前三个候选。
-    const exploring = queued.filter(
-      (item) => item.quality.state === "observing" || item.quality.state === "degraded",
-    );
+    const exploring = queued
+      .slice(3)
+      .filter(
+        (item) =>
+          !item.lastStarted &&
+          (item.quality.state === "observing" || item.quality.state === "degraded"),
+      );
     if (exploring.length) {
       const probe = exploring[Math.floor(this.now() / 60_000) % exploring.length];
       const index = queued.indexOf(probe);
@@ -520,4 +537,18 @@ export class SourceQualityService {
       })),
     };
   }
+}
+
+// 首批没有近期快速命中的记录时，提前给候补源机会，保持并发上限不变。
+export function searchBoostDelay(
+  sources: Array<{ sourceKey: string; quality?: ReturnType<SourceQualityService["snapshot"]> }>,
+) {
+  const fast = sources
+    .slice(0, 3)
+    .some((source) =>
+      source.quality?.operations.some(
+        (op) => op.operation === "search" && op.nonemptyCount > 0 && op.meanMs <= 1000,
+      ),
+    );
+  return fast ? 500 : 250;
 }

@@ -3,7 +3,7 @@ import type { components } from "@mansou/contracts";
 import { publicPluginErrorMessage } from "../routes/errors.js";
 import type { SourceRegistry } from "@mansou/core";
 import { AppError } from "../errors.js";
-import type { SourceQualityService, SearchIntent } from "./sourceQuality.js";
+import { searchBoostDelay, type SourceQualityService, type SearchIntent } from "./sourceQuality.js";
 
 export class SearchService {
   constructor(
@@ -94,6 +94,7 @@ export class SearchService {
       {
         concurrency: 3,
         maxConcurrency: 5,
+        boostDelayMs: searchBoostDelay(plan.sources),
         signal,
         sourceGroup: (source) => source.groupKey,
         deferSource: (source) => source.intent === "probe",

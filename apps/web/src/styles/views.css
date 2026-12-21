@@ -31,6 +31,29 @@
   position: relative;
   z-index: 1;
 }
+.search-hero.compact-search {
+  padding-block: 16px;
+}
+.compact-search .search-box {
+  margin: 0 0 8px;
+}
+.compact-search
+  > :is(
+    .eyebrow,
+    h1,
+    .hero-description,
+    .search-history,
+    .search-mode-row,
+    .source-picker,
+    .search-recommendations
+  ) {
+  display: none;
+}
+.search-options-toggle {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
 .hero-description {
   margin: 0;
   color: var(--color-muted);

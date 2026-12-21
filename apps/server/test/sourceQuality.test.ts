@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createStorage } from "@mansou/storage";
-import { SourceQualityService } from "../src/services/sourceQuality.js";
+import { SourceQualityService, searchBoostDelay } from "../src/services/sourceQuality.js";
 
 let directory: string;
 let db: ReturnType<typeof createStorage>;
@@ -558,5 +558,34 @@ it.each(["comic", "novel"] as const)(
       expect(plan.sources).toHaveLength(keys.length);
       now += 60000;
     }
+  },
+);
+
+it.each(["comic", "novel"] as const)(
+  "%s 未知源按实际启动轮换，取消不计失败且偏好仍生效",
+  async (kind) => {
+    const candidates = [..."abcdef"].map((key) => ({ key }));
+    for (const { key } of candidates) quality.register(kind, key, "v1");
+    const plan = () => quality.plan(kind, candidates).sources;
+    const first = plan().slice(0, 3);
+    expect(searchBoostDelay(plan())).toBe(250);
+    expect(plan().slice(0, 3)).toEqual(first);
+    for (const { sourceKey } of first) {
+      const controller = new AbortController();
+      await quality.executeSearch(kind, sourceKey, "normal", controller.signal, 1000, async () => {
+        controller.abort();
+      });
+      expect(quality.snapshot(kind, sourceKey).operations).toHaveLength(0);
+    }
+    expect(
+      plan()
+        .slice(0, 3)
+        .map((row) => row.sourceKey),
+    ).toEqual(["d", "e", "f"]);
+    expect(quality.plan(kind, candidates, false, { a: 10 }).sources[0].sourceKey).toBe("a");
+    quality.record(kind, "b", "v1", { operation: "search", elapsedMs: 600, nonempty: true });
+    expect(plan()[0].sourceKey).toBe("b");
+    expect(searchBoostDelay(plan())).toBe(500);
+    expect(plan()).toHaveLength(6);
   },
 );

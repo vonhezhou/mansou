@@ -235,6 +235,10 @@ it.each(["flat", "grouped"] as const)(
     expect(details.textContent).toContain("请检查 Cookie");
     expect(details.textContent).toContain("连接超时");
     expect(container.querySelectorAll(".comic-card")).toHaveLength(1);
+    if (layout === "grouped") {
+      expect(container.querySelectorAll(".aggregate-source")).toHaveLength(1);
+      expect(container.querySelector(".aggregate-source header")?.textContent).toContain("源 C");
+    }
     expect(container.querySelector(".aggregate-source header")?.textContent ?? "").not.toContain(
       "请检查 Cookie",
     );

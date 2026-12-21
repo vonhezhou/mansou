@@ -31,7 +31,9 @@ type SearchResultsProps = {
 
 export function SearchResults(props: SearchResultsProps) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const groupedSources = props.aggregatedResults.filter((item) => !item.skipped);
+  const groupedSources = props.aggregatedResults.flatMap((item) =>
+    !item.skipped && item.result?.comics.length ? [{ ...item, comics: item.result.comics }] : [],
+  );
   const collapse = useSourceCollapse(
     props.keyword ?? "",
     groupedSources.map((item) => item.sourceKey),
@@ -267,33 +269,29 @@ export function SearchResults(props: SearchResultsProps) {
       )}
       {props.searchMode === "aggregate" && props.aggregateResultLayout === "grouped" && (
         <div className="aggregate-results">
-          {props.aggregatedResults
-            .filter((item) => !item.skipped)
-            .map((item) => (
-              <SourceResultGroup
-                key={item.sourceKey}
-                sourceKey={item.sourceKey}
-                sourceName={item.sourceName}
-                collapsed={collapse.isCollapsed(item.sourceKey)}
-                onToggle={collapse.toggleSource}
-                status={`${item.sourceKey} / ${props.pendingSourceKeys?.includes(item.sourceKey) ? "搜索中…" : item.cancelled ? "已停止" : item.error ? "搜索失败" : `${item.result?.comics.length ?? 0} 项`}`}
-              >
-                {item.result?.comics.length ? (
-                  <div className="cards">
-                    {item.result.comics.map((comic) => (
-                      <ComicCard
-                        comic={comic}
-                        key={`${item.sourceKey}:${comic.id}`}
-                        sourceKey={item.sourceKey}
-                        sourceName={item.sourceName}
-                        onOpenComic={props.onOpenComic}
-                        busy={props.interactionBusy ?? props.busy}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </SourceResultGroup>
-            ))}
+          {groupedSources.map((item) => (
+            <SourceResultGroup
+              key={item.sourceKey}
+              sourceKey={item.sourceKey}
+              sourceName={item.sourceName}
+              collapsed={collapse.isCollapsed(item.sourceKey)}
+              onToggle={collapse.toggleSource}
+              status={`${item.sourceKey} / ${props.pendingSourceKeys?.includes(item.sourceKey) ? "搜索中…" : `${item.comics.length} 项`}`}
+            >
+              <div className="cards">
+                {item.comics.map((comic) => (
+                  <ComicCard
+                    comic={comic}
+                    key={`${item.sourceKey}:${comic.id}`}
+                    sourceKey={item.sourceKey}
+                    sourceName={item.sourceName}
+                    onOpenComic={props.onOpenComic}
+                    busy={props.interactionBusy ?? props.busy}
+                  />
+                ))}
+              </div>
+            </SourceResultGroup>
+          ))}
         </div>
       )}
     </section>

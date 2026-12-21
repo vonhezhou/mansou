@@ -5,9 +5,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each([4, 5])(
-  "未命中按时扩到 %i 路，命中后收回额外槽位，同站串行并保留覆盖",
-  async (maxConcurrency) => {
+it.each([
+  [4, 500],
+  [5, 500],
+  [4, 250],
+  [5, 250],
+])(
+  "未命中按时扩到 %i 路（间隔 %i ms），命中后收回额外槽位，同站串行并保留覆盖",
+  async (maxConcurrency, boostDelayMs) => {
     vi.useFakeTimers();
     const sources = ["a", "a2", "b", "c", "d", "e", "f", "g", "probe"];
     const calls: string[] = [];
@@ -17,6 +22,7 @@ it.each([4, 5])(
       {
         concurrency: 3,
         maxConcurrency,
+        boostDelayMs,
         sourceGroup: (key) => key[0],
         deferSource: (key) => key === "probe",
       },
@@ -29,13 +35,13 @@ it.each([4, 5])(
         return key === "d";
       },
     );
-    await vi.advanceTimersByTimeAsync(499);
+    await vi.advanceTimersByTimeAsync(boostDelayMs - 1);
     expect(calls).toEqual(["a", "b", "c"]);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls[3]).toBe("d");
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(boostDelayMs);
     expect(calls).toHaveLength(maxConcurrency);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(1999 - 2 * boostDelayMs);
     expect(calls).toHaveLength(maxConcurrency);
     await vi.runAllTimersAsync();
     await work;

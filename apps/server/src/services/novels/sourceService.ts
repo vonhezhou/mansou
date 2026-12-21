@@ -19,7 +19,7 @@ import {
 import type { components } from "@mansou/contracts";
 import type { StorageDatabase } from "@mansou/storage";
 import { AppError } from "../../errors.js";
-import type { SourceQualityService } from "../sourceQuality.js";
+import { searchBoostDelay, type SourceQualityService } from "../sourceQuality.js";
 import { ZlibraryClient, ZLIBRARY_RULE, isZlibrary } from "../../sources/zlibrary/client.js";
 
 type Source = components["schemas"]["NovelSource"];
@@ -373,33 +373,47 @@ export class NovelSourceService {
     includeIsolated = false,
     preferences: Record<string, number> = {},
   ) {
-    const state = this.state();
-    const selected = ids?.length
-      ? [...new Set(ids)]
-      : state.sources
-          .filter(
-            (source) =>
-              source.enabled &&
-              source.searchSupported &&
-              source.downloadSupported &&
-              state.subscriptions.some((group) => group.id === source.groupId && group.enabled),
-          )
-          .map((source) => source.id);
-    if (ids?.length && selected.length > 100)
+    const requested = ids?.length ? [...new Set(ids)] : undefined;
+    if (requested && requested.length > 100)
       throw new AppError("VALIDATION_ERROR", "每次最多搜索 100 个书源，请选择部分书源");
+    // 搜索只读取一次候选规则，不构建管理页快照。实际执行前仍重新检查源和订阅启用状态。
+    const rows = new Map<string, SourceRecord>();
+    if (requested) {
+      for (const id of requested) rows.set(id, this.source(id));
+    } else {
+      const enabled = new Set([
+        local.id,
+        ...this.db
+          .list<Subscription>("subscription")
+          .filter((group) => group.enabled)
+          .map((group) => group.id),
+      ]);
+      for (const row of this.db.list<SourceRecord>("source")) {
+        const source = row.summary;
+        if (
+          source.enabled &&
+          source.searchSupported &&
+          source.downloadSupported &&
+          enabled.has(source.groupId)
+        )
+          rows.set(source.id, row);
+      }
+    }
+    const selected = [...rows.keys()];
     const plan = this.quality?.plan(
       "novel",
-      selected.map((key) => ({ key, version: this.source(key).summary.hash })),
+      selected.map((key) => ({ key, version: rows.get(key)!.summary.hash })),
       includeIsolated,
       preferences,
     );
-    const scheduled = plan?.sources.map((item) => item.sourceKey) ?? selected;
+    const intents = new Map(plan?.sources.map((item) => [item.sourceKey, item.intent]));
+    const scheduled = plan ? [...intents.keys()] : selected;
     const skippedSources = (plan?.skipped ?? []).map((item) => ({
       ...item,
-      sourceName: this.source(item.sourceKey).summary.name,
+      sourceName: rows.get(item.sourceKey)!.summary.name,
     }));
     const sources: RegisteredSource[] = scheduled.map((id) => {
-      const row = this.source(id);
+      const row = rows.get(id)!;
       return {
         id,
         source: row.raw,
@@ -411,8 +425,8 @@ export class NovelSourceService {
       timeoutMs: this.timeoutMs,
       concurrency: 3,
       maxConcurrency: 4,
-      deferSource: (source) =>
-        plan?.sources.find((item) => item.sourceKey === source.id)?.intent === "probe",
+      boostDelayMs: plan && searchBoostDelay(plan.sources),
+      deferSource: (source) => intents.get(source.id) === "probe",
       sourceGroup: (source) => {
         try {
           return new URL(source.source.bookSourceUrl).hostname;
@@ -426,8 +440,7 @@ export class NovelSourceService {
         onProgress?.({ ...progress, candidateSources: selected.length, skippedSources }),
       runSource: async (source, key, page, options) => {
         const started = performance.now();
-        const intent =
-          plan?.sources.find((item) => item.sourceKey === source.id)?.intent ?? "normal";
+        const intent = intents.get(source.id) ?? "normal";
         const work = async (signal: AbortSignal | undefined) => {
           this.source(source.id);
           try {

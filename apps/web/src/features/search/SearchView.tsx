@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LoadingStatus } from "../../app/LoadingStatus.js";
 import { Icon } from "../../app/Icon.js";
 import { SourcePicker } from "./SourcePicker.js";
@@ -10,6 +10,11 @@ import { SearchRecommendations } from "./SearchRecommendations.js";
 import type { SearchViewProps } from "./types.js";
 
 export function SearchView(props: SearchViewProps) {
+  const [compact, setCompact] = useState(props.hasSearched);
+  const sourceSummary =
+    props.searchMode === "aggregate"
+      ? `已选 ${props.aggregateSourceKeys.length} 个漫画源`
+      : (props.sources.find((source) => source.key === props.sourceKey)?.name ?? "单源搜索");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -37,7 +42,7 @@ export function SearchView(props: SearchViewProps) {
 
   return (
     <>
-      <section className="search-hero">
+      <section className={compact ? "search-hero compact-search" : "search-hero"}>
         <SearchControls
           inputRef={searchInputRef}
           includeIsolated={props.includeIsolated}
@@ -55,8 +60,23 @@ export function SearchView(props: SearchViewProps) {
           aggregateSourceKeys={props.aggregateSourceKeys}
           onKeywordChange={props.onKeywordChange}
           onSearchModeChange={props.onSearchModeChange}
-          onSearch={props.onSearch}
+          onSearch={() => {
+            setCompact(true);
+            props.onSearch();
+          }}
         />
+        {props.hasSearched && (
+          <button
+            type="button"
+            className="quiet-button search-options-toggle"
+            aria-expanded={!compact}
+            onClick={() => setCompact((value) => !value)}
+          >
+            {compact
+              ? `${sourceSummary}${props.searchMode === "aggregate" && props.includeIsolated ? " · 包含隔离源" : ""} · 展开搜索选项`
+              : "收起搜索选项"}
+          </button>
+        )}
         <SourcePicker
           sources={props.sources}
           searchMode={props.searchMode}
