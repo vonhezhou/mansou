@@ -131,6 +131,27 @@ it("漫画 Worker 与小说宿主通过真实 HTTP 解析 Retry-After，人工�
     expect(
       context.quality.snapshot("novel", key).operations.find((op) => op.operation === "search"),
     ).toMatchObject({ titleSampleCount: 3, titleMatchCount: 1 });
+    async function stream(page = 1) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/novels/search",
+        payload: { keyword: "契约测试", page, sourceIds: [key] },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.body
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    }
+    expect((await stream())[0].cachedSources).toBeUndefined();
+    const warm = await stream();
+    expect(warm[0].cachedSources[0].sourceId).toBe(key);
+    expect(warm[1].source.books).toHaveLength(1);
+    expect(context.quality.snapshot("novel", key).operations[0]).toMatchObject({
+      exactTitleCount: 2,
+      exactTitleSampleCount: 5,
+    });
+    expect((await stream(2))[0].cachedSources).toBeUndefined();
     limited = true;
     expect((await app.inject("/api/v1/search/probe?keyword=test")).statusCode).toBe(500);
     expect((await context.novelSources.search("test", 1)).sources[0].error?.code).toBe(
@@ -145,6 +166,7 @@ it("漫画 Worker 与小说宿主通过真实 HTTP 解析 Retry-After，人工�
       expect(Date.parse(quality.cooldownUntil!) - Date.now()).toBeGreaterThan(3_590_000);
     }
     const before = calls;
+    expect((await stream())[0].cachedSources).toBeUndefined();
     expect((await app.inject("/api/v1/search/probe?keyword=test&intent=manual")).statusCode).toBe(
       409,
     );

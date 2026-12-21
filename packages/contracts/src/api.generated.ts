@@ -1660,6 +1660,10 @@ export interface components {
         successCount: number;
         failureCount: number;
         nonemptyCount: number;
+        /** @description 已评估完全同名的首页非空搜索次数，旧样本不参与 */
+        exactTitleSampleCount?: number;
+        /** @description 至少一个书名与规范化关键词完全相同的搜索次数 */
+        exactTitleCount?: number;
         /** @description 可评估书名匹配的首页非空搜索次数 */
         titleSampleCount?: number;
         /** @description 至少一个书名包含规范化关键词的搜索次数 */
@@ -1881,6 +1885,8 @@ export interface components {
       | {
           /** @enum {string} */
           type: "start";
+          /** @description 已完成单源的短期预览，不计进度，后续实时事件仍按源返回 */
+          cachedSources?: components["schemas"]["AggregatedSearchItem"][];
           sources: components["schemas"]["AggregatedSearchItem"][];
         }
       | {
@@ -2226,6 +2232,8 @@ export interface components {
     /** @description One JSON object per line. Source events arrive in completion order. EOF without complete is a stream failure; preserve received results. */
     NovelSearchEvent:
       | {
+          /** @description 已完成单源的短期预览，不计进度，后续实时事件仍按源返回 */
+          cachedSources?: components["schemas"]["NovelSearchSource"][];
           /** @enum {string} */
           type: "start";
           keyword: string;

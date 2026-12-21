@@ -92,6 +92,28 @@ describe("source protocol (worker)", () => {
     });
   });
 
+  it("聚合复搜先返回预览再请求实时源，改设置后失效，人工重试不用缓存", async () => {
+    async function run(includeIsolated = false) {
+      const r = await built.app.inject({
+        method: "POST",
+        url: "/api/v1/search/stream",
+        payload: { keyword: "preview", sourceKeys: ["protocol"], includeIsolated },
+      });
+      expect(r.statusCode).toBe(200);
+      const events = r.body
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(events.map((row) => row.type)).toEqual(["start", "source", "complete"]);
+      return events[0].cachedSources;
+    }
+    expect(await run()).toBeUndefined();
+    expect((await run())[0].result.comics[0].id).toBe("preview");
+    expect(await run(true)).toBeUndefined();
+    expect((await request("settings", "DELETE")).statusCode).toBe(200);
+    expect(await run()).toBeUndefined();
+  });
+
   it("reports actual capabilities and preserves search options and normalized results", async () => {
     const list = await built.app.inject({ method: "GET", url: "/api/v1/sources" });
     expect(list.json()[0]).toMatchObject({

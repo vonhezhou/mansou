@@ -1,3 +1,4 @@
+import type { SearchPreviews } from "./searchPreviews.js";
 import { searchStream } from "./searchStream.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import type { RouteContext } from "./types.js";
 export async function registerSearchRoutes(
   app: FastifyInstance,
   context: Pick<RouteContext, "search">,
+  previews?: SearchPreviews,
 ) {
   const planRequest = z.object({
     sourceKeys: z.array(z.string().min(1)).max(2000),
@@ -20,10 +22,26 @@ export async function registerSearchRoutes(
       })
       .parse(request.body);
     return searchStream(reply, async (signal, send) => {
+      const cache = body.includeIsolated
+        ? undefined
+        : previews?.open(request.identity, "comic", body.keyword, signal);
       await context.search.aggregatedSearch(body.keyword, body.sourceKeys, signal, {
         includeIsolated: body.includeIsolated,
         preferences: body.preferences,
-        send,
+        send: async (event) => {
+          if (cache && event.type === "start") {
+            const ids = event.sources
+              .filter((item) => !item.skipped && !item.probe)
+              .map((item) => item.sourceKey);
+            event.cachedSources = cache.read(ids);
+          }
+          if (cache && event.type === "source") {
+            const item = event.source;
+            if (!item.skipped && !item.probe)
+              cache.replace(item.sourceKey, item.result?.comics.length ? item : undefined);
+          }
+          await send(event);
+        },
       });
     });
   });

@@ -620,3 +620,44 @@ it("多次返回无关书名的快源排在匹配源之后，历史非空记录�
     titleMatchCount: 0,
   });
 });
+
+it.each(["comic", "novel"] as const)(
+  "%s 同次搜索只计一个最强匹配，旧样本不稀释同名率",
+  async (kind) => {
+    for (const key of ["partial", "exact"]) {
+      quality.register(kind, key, "v1");
+      quality.record(kind, key, "v1", {
+        operation: "search",
+        elapsedMs: 500,
+        nonempty: true,
+        titleMatched: true,
+      });
+      await quality.executeSearch(
+        kind,
+        key,
+        "normal",
+        undefined,
+        1000,
+        async () => {
+          const titles = key === "exact" ? ["ABC 外传", "Ａ ＢＣ", "abc"] : ["ABC 外传"];
+          quality.record(kind, key, "v1", {
+            operation: "search",
+            elapsedMs: 500,
+            ...quality.searchEvidence(titles, (t) => t),
+          });
+        },
+        "abc",
+      );
+    }
+    const plan = quality.plan(kind, [{ key: "partial" }, { key: "exact" }]).sources;
+    expect(plan[0].sourceKey).toBe("exact");
+    expect(plan[0].quality.score).toBeGreaterThan(plan[1].quality.score);
+    expect(plan[0].quality.operations[0]).toMatchObject({
+      titleMatchCount: 2,
+      exactTitleSampleCount: 1,
+      exactTitleCount: 1,
+    });
+    expect(searchBoostDelay([plan[1]])).toBe(250);
+    expect(searchBoostDelay(plan)).toBe(500);
+  },
+);

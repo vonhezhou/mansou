@@ -97,6 +97,7 @@ export interface SearchOptions extends RuntimeOptions {
   signal?: AbortSignal;
   fetcher?: typeof fetch;
   runSource?: typeof searchOne;
+  isHit?: (outcome: SourceOutcome) => boolean;
   onProgress?: (progress: {
     totalSources: number;
     completedSources: number;
@@ -202,7 +203,7 @@ export async function searchAll(
       elapsedMs: Math.round(performance.now() - started),
       source: outcome,
     });
-    return outcome.books.length > 0;
+    return options.isHit?.(outcome) ?? outcome.books.length > 0;
   });
   const completed = outcomes.filter(Boolean);
   return {

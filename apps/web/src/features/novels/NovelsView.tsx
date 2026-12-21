@@ -88,8 +88,8 @@ export function NovelsView({
       setSearching(true);
       setSearchError(undefined);
       const key = JSON.stringify([term.trim(), page, includeIsolated]);
-      const cached = cache.get(key);
-      const cachedIds = new Set(cached?.sources.map((row) => row.sourceId));
+      let cached = cache.get(key);
+      let cachedIds = new Set(cached?.sources.map((row) => row.sourceId));
       setShowingCached(Boolean(cached));
       setResult(cached);
       let latest: NovelSearch | undefined;
@@ -97,13 +97,17 @@ export function NovelsView({
         await novelApi.search(
           term,
           page,
-          (value) => {
+          (value, preview) => {
             if (
               active.current &&
               searchController.current === controller &&
               !controller.signal.aborted
             ) {
               latest = value;
+              if (preview) {
+                cached = preview;
+                cachedIds = new Set(preview.sources.map((row) => row.sourceId));
+              }
               // 新结果到达或缓存来源已被重新核实时，整体切回实时数据，避免跨批次合并。
               if (
                 cached &&
@@ -112,6 +116,7 @@ export function NovelsView({
                 !value.skippedSources?.some((source) => cachedIds.has(source.sourceKey)) &&
                 !value.sources.some((source) => cachedIds.has(source.sourceId))
               ) {
+                setShowingCached(true);
                 setResult({
                   ...value,
                   results: cached.results,

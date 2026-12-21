@@ -9,7 +9,7 @@ type SearchEvent = components["schemas"]["NovelSearchEvent"];
 export async function searchNovels(
   keyword: string,
   page: number,
-  onUpdate: (result: Search) => void,
+  onUpdate: (result: Search, preview?: Search) => void,
   signal?: AbortSignal,
   includeIsolated = false,
   sourceIds?: string[],
@@ -30,6 +30,30 @@ export async function searchNovels(
   let complete = false;
   const groups = new Map<string, Search["results"][number]>();
   const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+  function merge(
+    source: Search["sources"][number],
+    groups: Map<string, Search["results"][number]>,
+  ) {
+    for (const book of source.books) {
+      // 与引擎保持一致：作者缺失时不跨源合并，仅规范化后的同名同作者聚合。
+      const key = book.author
+        ? JSON.stringify([normalize(book.name), normalize(book.author)])
+        : JSON.stringify([source.sourceId, book.bookUrl]);
+      const group = groups.get(key) ?? { name: book.name, author: book.author, origins: [] };
+      if (
+        !group.origins.some(
+          (origin) => origin.sourceId === source.sourceId && origin.bookUrl === book.bookUrl,
+        )
+      )
+        groups.set(key, {
+          ...group,
+          origins: [
+            ...group.origins,
+            { ...book, sourceId: source.sourceId, sourceName: source.sourceName },
+          ],
+        });
+    }
+  }
   const receive = (line: string) => {
     if (!line.trim()) return;
     if (complete) throw new Error("搜索完成后收到额外数据");
@@ -37,14 +61,21 @@ export async function searchNovels(
     if (event.type === "error") throw new Error(event.message);
     if (event.type === "start") {
       if (result) throw new Error("收到重复的搜索开始事件");
+      const { cachedSources, ...start } = event;
       result = {
-        ...event,
+        ...start,
         elapsedMs: 0,
         cancelled: false,
         completedSources: 0,
         results: [],
         sources: [],
       };
+      if (cachedSources?.length) {
+        const preview = new Map<string, Search["results"][number]>();
+        for (const source of cachedSources) merge(source, preview);
+        onUpdate(result, { ...result, sources: cachedSources, results: [...preview.values()] });
+        return;
+      }
     } else {
       if (!result) throw new Error("搜索响应缺少开始事件");
       if (event.type === "source") {
@@ -53,25 +84,7 @@ export async function searchNovels(
           throw new Error("收到重复的书源结果");
         if (source.books.length)
           recordSourceInterest("novel", source.sourceId, "exposure", String(session));
-        for (const book of source.books) {
-          // 与引擎保持一致：作者缺失时不跨源合并，仅规范化后的同名同作者聚合。
-          const key = book.author
-            ? JSON.stringify([normalize(book.name), normalize(book.author)])
-            : JSON.stringify([source.sourceId, book.bookUrl]);
-          const group = groups.get(key) ?? { name: book.name, author: book.author, origins: [] };
-          if (
-            !group.origins.some(
-              (origin) => origin.sourceId === source.sourceId && origin.bookUrl === book.bookUrl,
-            )
-          )
-            groups.set(key, {
-              ...group,
-              origins: [
-                ...group.origins,
-                { ...book, sourceId: source.sourceId, sourceName: source.sourceName },
-              ],
-            });
-        }
+        merge(source, groups);
         result = {
           ...result,
           elapsedMs: event.elapsedMs,

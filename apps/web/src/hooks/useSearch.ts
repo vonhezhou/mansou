@@ -251,7 +251,7 @@ export function useSearch(options: UseSearchOptions) {
     const keys = [...new Set(aggregateSourceKeys)];
     await runSearch(async (signal, request) => {
       const cacheKey = JSON.stringify([query.keyword, [...keys].sort(), includeIsolated]);
-      const cached = cache.get(cacheKey);
+      let cached = cache.get(cacheKey);
       interestSession.current = Date.now();
       setSearchQuery(query);
       setShowingCached(Boolean(cached));
@@ -271,6 +271,7 @@ export function useSearch(options: UseSearchOptions) {
       await mansouApi.streamComicSearch(query.keyword, keys, includeIsolated, signal, (event) => {
         if (request !== searchRequest.current || signal.aborted) return;
         if (event.type === "start") {
+          if (event.cachedSources?.length) cached = event.cachedSources;
           const previous = new Map(cached?.map((item) => [item.sourceKey, item.result]));
           items = event.sources.map((item) => {
             if (!item.skipped) pending.add(item.sourceKey);
@@ -294,7 +295,7 @@ export function useSearch(options: UseSearchOptions) {
             item.sourceKey === source.sourceKey ? { ...source, sourceName: item.sourceName } : item,
           );
         }
-        setShowingCached(Boolean(cached?.some((item) => pending.has(item.sourceKey))));
+        setShowingCached(items.some((item) => !!item.result && pending.has(item.sourceKey)));
         setAggregatedResults(items);
         setAggregatePendingKeys([...pending]);
       });

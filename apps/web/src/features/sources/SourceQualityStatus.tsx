@@ -191,6 +191,13 @@ export function SourceQualityStatus({
                 %（首页非空搜索中 {item.titleMatchCount ?? 0}/{item.titleSampleCount} 次）
               </p>
             )}
+            {!!item.exactTitleSampleCount && (
+              <p>
+                完全同名率{" "}
+                {Math.round((100 * (item.exactTitleCount ?? 0)) / item.exactTitleSampleCount)}%（
+                {item.exactTitleCount ?? 0}/{item.exactTitleSampleCount} 次）
+              </p>
+            )}
             {item.successCount > 0 && (
               <p>
                 成功请求平均 {item.meanMs} ms · P50 ≤ {item.p50Ms} ms · P95 ≤ {item.p95Ms} ms

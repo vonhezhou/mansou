@@ -2571,6 +2571,14 @@ export const openApiDocument = {
                 successCount: { type: "integer" },
                 failureCount: { type: "integer" },
                 nonemptyCount: { type: "integer" },
+                exactTitleSampleCount: {
+                  type: "integer",
+                  description: "已评估完全同名的首页非空搜索次数，旧样本不参与",
+                },
+                exactTitleCount: {
+                  type: "integer",
+                  description: "至少一个书名与规范化关键词完全相同的搜索次数",
+                },
                 titleSampleCount: {
                   type: "integer",
                   description: "可评估书名匹配的首页非空搜索次数",
@@ -2912,6 +2920,11 @@ export const openApiDocument = {
             required: ["type", "sources"],
             properties: {
               type: { type: "string", enum: ["start"] },
+              cachedSources: {
+                description: "已完成单源的短期预览，不计进度，后续实时事件仍按源返回",
+                type: "array",
+                items: { $ref: "#/components/schemas/AggregatedSearchItem" },
+              },
               sources: {
                 type: "array",
                 items: { $ref: "#/components/schemas/AggregatedSearchItem" },
@@ -3516,6 +3529,11 @@ export const openApiDocument = {
               "skippedSources",
             ],
             properties: {
+              cachedSources: {
+                description: "已完成单源的短期预览，不计进度，后续实时事件仍按源返回",
+                type: "array",
+                items: { $ref: "#/components/schemas/NovelSearchSource" },
+              },
               type: { type: "string", enum: ["start"] },
               keyword: { type: "string" },
               page: { type: "integer" },

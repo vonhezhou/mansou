@@ -1,3 +1,4 @@
+import type { SearchPreviews } from "./searchPreviews.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { SourceError } from "@mansou/novel-engine";
@@ -8,6 +9,7 @@ import { withCancellation } from "./cancellation.js";
 export async function registerNovelRoutes(
   app: FastifyInstance,
   context: Pick<Application, "novelSources" | "novelDownloads">,
+  previews?: SearchPreviews,
 ) {
   const httpUrl = z
     .string()
@@ -101,24 +103,35 @@ export async function registerNovelRoutes(
           })
           .parse(request.body);
         return searchStream(reply, async (signal, send) => {
+          const cache =
+            body.page === 1 && !body.includeIsolated
+              ? previews?.open(request.identity, "novel", body.keyword, signal)
+              : undefined;
           const result = await context.novelSources.search(
             body.keyword,
             body.page,
             body.sourceIds,
             signal,
-            (progress) =>
-              send(
-                progress.source
-                  ? { type: "source", source: progress.source, elapsedMs: progress.elapsedMs }
-                  : {
-                      type: "start",
-                      keyword: body.keyword,
-                      page: body.page,
-                      totalSources: progress.totalSources,
-                      candidateSources: progress.candidateSources,
-                      skippedSources: progress.skippedSources,
-                    },
-              ),
+            (progress) => {
+              const source = progress.source;
+              if (source) {
+                if (!source.probe && source.status !== "skipped")
+                  cache?.replace(
+                    source.sourceId,
+                    source.status === "ok" && source.books.length ? source : undefined,
+                  );
+                return send({ type: "source", source, elapsedMs: progress.elapsedMs });
+              }
+              return send({
+                type: "start",
+                keyword: body.keyword,
+                page: body.page,
+                totalSources: progress.totalSources,
+                candidateSources: progress.candidateSources,
+                skippedSources: progress.skippedSources,
+                cachedSources: cache?.read(progress.previewIds ?? []),
+              });
+            },
             body.includeIsolated,
             body.preferences,
           );

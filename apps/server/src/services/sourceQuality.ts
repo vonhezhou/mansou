@@ -15,6 +15,8 @@ type Bucket = {
   nonempty: number;
   titleSamples?: number;
   titleMatches?: number;
+  exactSamples?: number;
+  exactMatches?: number;
   elapsedMs: number;
   maxMs: number;
   histogram: number[];
@@ -48,6 +50,7 @@ export type QualityEvent = {
   errorCode?: string;
   nonempty?: boolean;
   titleMatched?: boolean;
+  exactTitle?: boolean;
   cancelled?: boolean;
   retryAfterUntil?: number;
 };
@@ -282,10 +285,13 @@ export class SourceQualityService {
   searchEvidence<T>(items: T[] | undefined, title: (item: T) => string) {
     const match = this.calls.getStore()?.match;
     const nonempty = !!items?.length;
-    return {
-      nonempty,
-      titleMatched: nonempty && match ? items.some((item) => match(title(item)) > 0) : undefined,
-    };
+    if (!nonempty || !match) return { nonempty };
+    let best = 0;
+    for (const item of items) {
+      best = Math.max(best, match(title(item)));
+      if (best === 2) break;
+    }
+    return { nonempty, titleMatched: best > 0, exactTitle: best === 2 };
   }
 
   record(kind: SourceKind, key: string, version: string, event: QualityEvent) {
@@ -371,6 +377,10 @@ export class SourceQualityService {
         if (event.operation === "search" && event.nonempty && event.titleMatched !== undefined) {
           bucket.titleSamples = (bucket.titleSamples ?? 0) + 1;
           if (event.titleMatched) bucket.titleMatches = (bucket.titleMatches ?? 0) + 1;
+          if (event.exactTitle !== undefined) {
+            bucket.exactSamples = (bucket.exactSamples ?? 0) + 1;
+            if (event.exactTitle) bucket.exactMatches = (bucket.exactMatches ?? 0) + 1;
+          }
         }
         const elapsed = Number.isFinite(event.elapsedMs) ? Math.max(0, event.elapsedMs) : 0;
         bucket.maxMs = Math.max(bucket.maxMs, elapsed);
@@ -413,6 +423,8 @@ export class SourceQualityService {
         nonempty = 0,
         titleSamples = 0,
         titleMatches = 0,
+        exactSamples = 0,
+        exactMatches = 0,
         elapsed = 0;
       const histogram = [0, 0, 0, 0, 0, 0];
       for (const bucket of buckets) {
@@ -422,6 +434,8 @@ export class SourceQualityService {
         nonempty += bucket.nonempty * weight;
         titleSamples += (bucket.titleSamples ?? 0) * weight;
         titleMatches += (bucket.titleMatches ?? 0) * weight;
+        exactSamples += (bucket.exactSamples ?? 0) * weight;
+        exactMatches += (bucket.exactMatches ?? 0) * weight;
         elapsed += bucket.elapsedMs * weight;
         bucket.histogram.forEach((count, index) => (histogram[index] += count));
       }
@@ -433,9 +447,14 @@ export class SourceQualityService {
       const hitFactor = name === "search" ? (nonempty + 1) / (successes + 2) : 1;
       // 三个中性先验样本降低单次误判的影响。旧桶缺少匹配数据时维持原分。
       const relevance = (18 * (2 * titleMatches - titleSamples)) / (titleSamples + 3);
+      // 旧样本没有同名证据，作者和模糊查询也可能没有完全同名的作品，只奖励已确认的同名命中。
+      const exactBonus = (12 * exactMatches) / (exactSamples + 3);
       const score = Math.max(
         0,
-        Math.min(100, Math.round(0.7 * reliability + 0.3 * speed * hitFactor + relevance)),
+        Math.min(
+          100,
+          Math.round(0.7 * reliability + 0.3 * speed * hitFactor + relevance + exactBonus),
+        ),
       );
       const recentFailure = (item.lastFailureAt ?? 0) > now - retentionMs;
       const consecutiveFailures = recentFailure || isolated(item) ? item.consecutiveFailures : 0;
@@ -471,6 +490,8 @@ export class SourceQualityService {
         failureCount: buckets.reduce((sum, bucket) => sum + bucket.failure, 0),
         ...(name === "search"
           ? {
+              exactTitleSampleCount: buckets.reduce((sum, b) => sum + (b.exactSamples ?? 0), 0),
+              exactTitleCount: buckets.reduce((sum, b) => sum + (b.exactMatches ?? 0), 0),
               titleSampleCount: buckets.reduce((n, b) => n + (b.titleSamples ?? 0), 0),
               titleMatchCount: buckets.reduce((n, b) => n + (b.titleMatches ?? 0), 0),
             }
@@ -537,8 +558,10 @@ export class SourceQualityService {
       const hits = (search?.nonemptyCount ?? 0) - misses + 1;
       const attempts = (search?.successCount ?? 0) + (search?.failureCount ?? 0) + 2;
       const speed = 1 / (1 + (search?.successCount ? search.meanMs : 3000) / 1500);
+      const exactRate = (search?.exactTitleCount ?? 0) / ((search?.exactTitleSampleCount ?? 0) + 3);
       const priority =
         0.5 * item.quality.score +
+        12 * exactRate +
         ((50 * hits) / attempts) * speed +
         Math.min(10, preferences[item.key] ?? 0);
       const lastStarted =
@@ -595,7 +618,10 @@ export function searchBoostDelay(
     .slice(0, 3)
     .some((source) =>
       source.quality?.operations.some(
-        (op) => op.operation === "search" && op.nonemptyCount > 0 && op.meanMs <= 1000,
+        (op) =>
+          op.operation === "search" &&
+          (op.exactTitleSampleCount ? (op.exactTitleCount ?? 0) > 0 : op.nonemptyCount > 0) &&
+          op.meanMs <= 1000,
       ),
     );
   return fast ? 500 : 250;

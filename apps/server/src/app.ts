@@ -1,3 +1,4 @@
+import { installPreviews } from "./routes/searchPreviews.js";
 import { registerSourceSpeedRoutes } from "./routes/sourceSpeed.js";
 import { registerNovelRoutes } from "./routes/novels.js";
 import { createApplication, type Application } from "./application.js";
@@ -110,12 +111,13 @@ export async function buildApp(
     await registerMcpRoutes(app, context);
     await app.register(
       async (api) => {
+        const previews = installPreviews(api);
         await registerAuthRoutes(api, context.auth);
         await registerSourceRepositoryRoutes(api, context);
         await registerSourceRoutes(api, context);
-        await registerSearchRoutes(api, context);
+        await registerSearchRoutes(api, context, previews);
         await registerSourceSpeedRoutes(api, context);
-        await registerNovelRoutes(api, context);
+        await registerNovelRoutes(api, context, previews);
         await registerComicRoutes(api, context);
         await registerImageRoutes(api, context);
         await registerDownloadRoutes(api, context);

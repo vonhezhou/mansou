@@ -143,3 +143,29 @@ it("全部源冷却时接受零执行完成，并保留候选和跳过信息供�
   });
   expect(JSON.parse(fetcher.mock.calls[0][1]?.body as string).includeIsolated).toBe(true);
 });
+
+it("服务器预览与实时结果分开合并，不计入完成数或污染实时来源", async () => {
+  const bytes = encode(
+    {
+      ...start,
+      totalSources: 1,
+      candidateSources: 1,
+      cachedSources: [source("one", "旧作者").source],
+    },
+    source("one", "新作者"),
+    complete,
+  );
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(bytes, { headers: { "content-type": "application/x-ndjson" } }),
+  );
+  const updates: unknown[] = [];
+  await searchNovels("凡人", 1, (result, preview) =>
+    updates.push([result.completedSources, result.results[0]?.author, preview?.results[0]?.author]),
+  );
+  expect(updates).toEqual([
+    [0, undefined, "旧作者"],
+    [1, "新作者", undefined],
+    [1, "新作者", undefined],
+  ]);
+});

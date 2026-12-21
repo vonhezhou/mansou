@@ -1,5 +1,5 @@
 import { runSearchQueue } from "@mansou/novel-engine";
-import type { components } from "@mansou/contracts";
+import { titleMatcher, type components } from "@mansou/contracts";
 import { publicPluginErrorMessage } from "../routes/errors.js";
 import type { SourceRegistry } from "@mansou/core";
 import { AppError } from "../errors.js";
@@ -95,6 +95,7 @@ export class SearchService {
       sourceName: names.get(source.sourceKey) ?? source.sourceKey,
     }));
     await stream?.send({ type: "start", sources: [...initial, ...results] });
+    const match = titleMatcher(keyword);
     await runSearchQueue(
       plan.sources,
       {
@@ -129,7 +130,7 @@ export class SearchService {
         if (signal?.aborted) return false;
         results.push(item);
         await stream?.send({ type: "source", source: item });
-        return Boolean(item.result?.comics.length);
+        return item.result?.comics.some((comic) => match(comic.title) === 2) ?? false;
       },
     );
     await stream?.send({ type: "complete" });

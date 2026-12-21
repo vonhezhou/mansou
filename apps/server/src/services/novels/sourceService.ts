@@ -16,7 +16,7 @@ import {
   type SearchOptions,
   loginFields,
 } from "@mansou/novel-engine";
-import type { components } from "@mansou/contracts";
+import { titleMatcher, type components } from "@mansou/contracts";
 import type { StorageDatabase } from "@mansou/storage";
 import { AppError } from "../../errors.js";
 import { searchBoostDelay, type SourceQualityService } from "../sourceQuality.js";
@@ -367,6 +367,7 @@ export class NovelSourceService {
     onProgress?: (
       progress: Parameters<NonNullable<SearchOptions["onProgress"]>>[0] & {
         candidateSources: number;
+        previewIds?: string[];
         skippedSources: Array<{ sourceKey: string; sourceName: string; cooldownUntil: string }>;
       },
     ) => void | Promise<void>,
@@ -421,7 +422,9 @@ export class NovelSourceService {
         reason: row.summary.searchError,
       };
     });
+    const match = titleMatcher(keyword);
     return searchAll(sources, keyword, page, {
+      isHit: (outcome) => outcome.books.some((book) => match(book.name) === 2),
       timeoutMs: this.timeoutMs,
       concurrency: 3,
       maxConcurrency: 4,
@@ -437,7 +440,14 @@ export class NovelSourceService {
       fetcher: this.fetcher,
       signal,
       onProgress: (progress) =>
-        onProgress?.({ ...progress, candidateSources: selected.length, skippedSources }),
+        onProgress?.({
+          ...progress,
+          candidateSources: selected.length,
+          skippedSources,
+          previewIds: progress.source
+            ? undefined
+            : scheduled.filter((id) => intents.get(id) === "normal"),
+        }),
       runSource: async (source, key, page, options) => {
         const started = performance.now();
         const intent = intents.get(source.id) ?? "normal";

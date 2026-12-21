@@ -276,7 +276,9 @@ data: [{"id":"task-id","status":"running"}]
 
 `POST /api/v1/search/plan` 接受漫画源 `sourceKeys`、`includeIsolated` 和浏览器偏好 `preferences`。响应 `sources` 按执行优先级排列，包含 `sourceKey`、`groupKey`、`quality` 和 `intent`（`normal` / `probe` / `manual`）。普通队列最多追加一个到期源，以 `probe` 执行第一页搜索；`skipped` 返回隔离或恢复观察跳过记录及 `reason`。计划不预占额度，执行时重新原子校验。服务端聚合按站点组轮转，优先启动普通源。
 
-搜索操作的 `quality.operations[]` 还返回近七天的 `titleSampleCount` 和 `titleMatchCount`。前者为可评估的首页非空搜索次数，后者为至少一部作品书名匹配的次数。分母为零时没有书名匹配率，旧数据不补记为失败。`nonemptyCount` 仍统计非空次数。流式事件保持完成顺序，网页按[书名相关性](source-ranking-plan.md#书名相关性)排列作品和分组。
+搜索操作的 `quality.operations[]` 还返回近七天的 `titleSampleCount` 和 `titleMatchCount`。前者为可评估的首页非空搜索次数，后者为至少一部作品书名匹配的次数。`exactTitleSampleCount` 和 `exactTitleCount` 分别记录可评估完全同名的次数和完全同名命中次数。同名也计入包含匹配。分母为零时没有对应匹配率，旧数据不补记为失败。`nonemptyCount` 仍统计非空次数。流式事件保持完成顺序，网页按[书名相关性](source-ranking-plan.md#书名相关性)排列作品和分组。
+
+漫画 `POST /api/v1/search/stream` 和小说 `POST /api/v1/novels/search` 首页的 `start` 事件可附带 `cachedSources`，数组元素与各自的 `source` 事件中的 `source` 同构。仅返回当前计划中普通源近 120 秒的非空预览，指定 `includeIsolated=true` 时禁用。预览不计入进度、评分或扩容判断，仍按原流程实时搜索。网页标记刷新中，漫画逐源替换，小说在首次实时非空或缓存源返回时切换。免鉴权实例的预览由所有访问者共享，启用鉴权时按会话或令牌隔离。
 
 漫画和小说测速使用 `POST /api/v1/sources/speed`，请求示例为 `{"kind":"comic","sourceKeys":["example"],"keyword":"海贼王"}`。小说传 `kind=novel` 和书源 ID。每次 1–2000 项，关键词去除首尾空白后 1–100 字符。NDJSON 依次返回去重后的 `start.total`、各源的 `running` 和 `result`、最后的 `complete`。跳过项可能直接返回结果。结果包含 `sourceKey`、`elapsedMs`、`count`、`status`（`hit`、`empty`、`failed`、`skipped`），可附带 `message` 和 `quality`，不返回作品。忽略空白心跳，收到 `error` 或缺少完成事件按中断处理。断开连接取消测速。
 
