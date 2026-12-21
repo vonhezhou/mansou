@@ -89,7 +89,7 @@ export function NovelsView({
       setSearchError(undefined);
       const key = JSON.stringify([term.trim(), page, includeIsolated]);
       let cached = cache.get(key);
-      let cachedIds = new Set(cached?.sources.map((row) => row.sourceId));
+      const cachedIds = new Set(cached?.sources.map((row) => row.sourceId));
       setShowingCached(Boolean(cached));
       setResult(cached);
       let latest: NovelSearch | undefined;
@@ -105,10 +105,12 @@ export function NovelsView({
             ) {
               latest = value;
               if (preview) {
-                cached = preview;
-                cachedIds = new Set(preview.sources.map((row) => row.sourceId));
+                cached = undefined;
+                setShowingCached(true);
+                setResult(preview);
+                return;
               }
-              // 新结果到达或缓存来源已被重新核实时，整体切回实时数据，避免跨批次合并。
+              // 仅有网页缓存时，新结果到达或缓存来源已被重新核实时，整体切回实时数据，避免跨批次合并。
               if (
                 cached &&
                 !value.results.length &&

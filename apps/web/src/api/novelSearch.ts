@@ -28,6 +28,7 @@ export async function searchNovels(
   const session = Date.now();
   let result: Search | undefined;
   let complete = false;
+  const pending = new Map<string, Search["sources"][number]>();
   const groups = new Map<string, Search["results"][number]>();
   const normalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
   function merge(
@@ -70,12 +71,7 @@ export async function searchNovels(
         results: [],
         sources: [],
       };
-      if (cachedSources?.length) {
-        const preview = new Map<string, Search["results"][number]>();
-        for (const source of cachedSources) merge(source, preview);
-        onUpdate(result, { ...result, sources: cachedSources, results: [...preview.values()] });
-        return;
-      }
+      for (const source of cachedSources ?? []) pending.set(source.sourceId, source);
     } else {
       if (!result) throw new Error("搜索响应缺少开始事件");
       if (event.type === "source") {
@@ -84,6 +80,7 @@ export async function searchNovels(
           throw new Error("收到重复的书源结果");
         if (source.books.length)
           recordSourceInterest("novel", source.sourceId, "exposure", String(session));
+        pending.delete(source.sourceId);
         merge(source, groups);
         result = {
           ...result,
@@ -99,7 +96,16 @@ export async function searchNovels(
         result = { ...result, elapsedMs: event.elapsedMs, cancelled: event.cancelled };
       } else throw new Error("未知的搜索事件");
     }
-    onUpdate(result);
+    if (pending.size && !complete) {
+      // 仅展示层合并未核实的源，实时分组和进度始终独立。
+      const preview = new Map(groups);
+      for (const source of pending.values()) merge(source, preview);
+      onUpdate(result, {
+        ...result,
+        sources: [...result.sources, ...pending.values()],
+        results: [...preview.values()],
+      });
+    } else onUpdate(result);
   };
   await readSearchStream(response, signal, receive);
   if (!complete) throw new Error("搜索连接中断，已返回结果仍可查看，请重试");

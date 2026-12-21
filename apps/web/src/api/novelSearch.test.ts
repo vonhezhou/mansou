@@ -148,10 +148,11 @@ it("服务器预览与实时结果分开合并，不计入完成数或污染实�
   const bytes = encode(
     {
       ...start,
-      totalSources: 1,
-      candidateSources: 1,
+      totalSources: 2,
+      candidateSources: 2,
       cachedSources: [source("one", "旧作者").source],
     },
+    source("two", "其他作者"),
     source("one", "新作者"),
     complete,
   );
@@ -161,11 +162,16 @@ it("服务器预览与实时结果分开合并，不计入完成数或污染实�
   );
   const updates: unknown[] = [];
   await searchNovels("凡人", 1, (result, preview) =>
-    updates.push([result.completedSources, result.results[0]?.author, preview?.results[0]?.author]),
+    updates.push([
+      result.completedSources,
+      result.results.at(-1)?.author,
+      preview?.results.at(-1)?.author,
+    ]),
   );
   expect(updates).toEqual([
     [0, undefined, "旧作者"],
-    [1, "新作者", undefined],
-    [1, "新作者", undefined],
+    [1, "其他作者", "旧作者"],
+    [2, "新作者", undefined],
+    [2, "新作者", undefined],
   ]);
 });
