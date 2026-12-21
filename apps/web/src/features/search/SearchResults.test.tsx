@@ -11,7 +11,7 @@ it.each(["comic", "novel"])("%s：分源折叠、全部折叠及迟到结果保�
   document.body.append(container);
   const root = createRoot(container);
   const open = vi.fn();
-  const renderResults = (keys: string[], keyword = "测试") => {
+  const renderResults = (keys: string[], keyword = "测试", flat = false) => {
     if (kind === "comic")
       return (
         <SearchResults
@@ -19,7 +19,7 @@ it.each(["comic", "novel"])("%s：分源折叠、全部折叠及迟到结果保�
           sourceKey="a"
           keyword={keyword}
           searchMode="aggregate"
-          aggregateResultLayout="grouped"
+          aggregateResultLayout={flat ? "flat" : "grouped"}
           results={[]}
           hasSearched
           searchPage={1}
@@ -96,6 +96,16 @@ it.each(["comic", "novel"])("%s：分源折叠、全部折叠及迟到结果保�
     await click("全部折叠");
     await render(renderResults(["a"], "新搜索"));
     expect(cards()).toBe(1);
+    const titles = () =>
+      [...container.querySelectorAll(".comic-card strong")].map((el) => el.textContent);
+    const query = "作品 Ｂ";
+    await render(renderResults(["a", "bc"], query));
+    expect(titles()).toEqual(["作品bc", "作品a"]);
+    await render(renderResults(["a", "bc", "b", "d"], query));
+    expect(titles()).toEqual(["作品b", "作品bc", "作品a", "作品d"]);
+    if (kind === "comic") await render(renderResults(["a", "bc", "b", "d"], query, true));
+    else await click("全部平铺");
+    expect(titles()).toEqual(["作品b", "作品bc", "作品a", "作品d"]);
   } finally {
     await act(async () => root.unmount());
     container.remove();

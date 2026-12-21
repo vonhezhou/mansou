@@ -276,6 +276,8 @@ data: [{"id":"task-id","status":"running"}]
 
 `POST /api/v1/search/plan` 接受漫画源 `sourceKeys`、`includeIsolated` 和浏览器偏好 `preferences`。响应 `sources` 按执行优先级排列，包含 `sourceKey`、`groupKey`、`quality` 和 `intent`（`normal` / `probe` / `manual`）。普通队列最多追加一个到期源，以 `probe` 执行第一页搜索；`skipped` 返回隔离或恢复观察跳过记录及 `reason`。计划不预占额度，执行时重新原子校验。服务端聚合按站点组轮转，优先启动普通源。
 
+搜索操作的 `quality.operations[]` 还返回近七天的 `titleSampleCount` 和 `titleMatchCount`。前者为可评估的首页非空搜索次数，后者为至少一部作品书名匹配的次数。分母为零时没有书名匹配率，旧数据不补记为失败。`nonemptyCount` 仍统计非空次数。流式事件保持完成顺序，网页按[书名相关性](source-ranking-plan.md#书名相关性)排列作品和分组。
+
 漫画和小说测速使用 `POST /api/v1/sources/speed`，请求示例为 `{"kind":"comic","sourceKeys":["example"],"keyword":"海贼王"}`。小说传 `kind=novel` 和书源 ID。每次 1–2000 项，关键词去除首尾空白后 1–100 字符。NDJSON 依次返回去重后的 `start.total`、各源的 `running` 和 `result`、最后的 `complete`。跳过项可能直接返回结果。结果包含 `sourceKey`、`elapsedMs`、`count`、`status`（`hit`、`empty`、`failed`、`skipped`），可附带 `message` 和 `quality`，不返回作品。忽略空白心跳，收到 `error` 或缺少完成事件按中断处理。断开连接取消测速。
 
 `GET /api/v1/settings/source-speed` 查询实例级自动测速，`PUT` 同路径提交 `{"enabled":true}` 或 `{"enabled":false}`。返回开关 `enabled`、当日已用次数 `used`、上限 `dailyLimit` 和后台执行状态 `active`。默认关闭。手动测速和预热不消耗自动额度，详见[测速规则](source-ranking-plan.md#搜索测速和预热)。

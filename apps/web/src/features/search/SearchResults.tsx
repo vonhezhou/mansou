@@ -1,7 +1,8 @@
+import { titleOrder, byRelevance } from "../../lib/titleOrder.js";
 import { useSourceCollapse } from "../../hooks/useSourceCollapse.js";
 import { SourceResultGroup } from "./SourceResultGroup.js";
 import { LoadingStatus } from "../../app/LoadingStatus.js";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Icon } from "../../app/Icon.js";
 import type { Comic } from "@mansou/contracts";
 import type { AggregatedSearchItem } from "../../types.js";
@@ -31,8 +32,17 @@ type SearchResultsProps = {
 
 export function SearchResults(props: SearchResultsProps) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const groupedSources = props.aggregatedResults.flatMap((item) =>
-    !item.skipped && item.result?.comics.length ? [{ ...item, comics: item.result.comics }] : [],
+  const order = useMemo(
+    () => titleOrder(props.keyword ?? "", (comic: Comic) => comic.title),
+    [props.keyword],
+  );
+  const groupedSources = byRelevance(
+    props.aggregatedResults.flatMap((item) =>
+      !item.skipped && item.result?.comics.length
+        ? [{ ...item, comics: order.group(item.result.comics).items }]
+        : [],
+    ),
+    (item) => order.rank(item.comics[0]!),
   );
   const collapse = useSourceCollapse(
     props.keyword ?? "",
@@ -45,13 +55,19 @@ export function SearchResults(props: SearchResultsProps) {
     (count, item) => count + (item.result?.comics.length ?? 0),
     0,
   );
-  const flatAggregatedResults = props.aggregatedResults.flatMap((item) =>
-    (item.result?.comics ?? []).map((comic) => ({
-      comic,
-      sourceKey: item.sourceKey,
-      sourceName: item.sourceName,
-    })),
-  );
+  const flatAggregatedResults =
+    props.aggregateResultLayout === "flat"
+      ? byRelevance(
+          props.aggregatedResults.flatMap((item) =>
+            (item.result?.comics ?? []).map((comic) => ({
+              comic,
+              sourceKey: item.sourceKey,
+              sourceName: item.sourceName,
+            })),
+          ),
+          (row) => order.rank(row.comic),
+        )
+      : [];
 
   return (
     <section
@@ -227,7 +243,7 @@ export function SearchResults(props: SearchResultsProps) {
       {props.searchMode === "single" && (
         <>
           <div className="cards">
-            {props.results.map((comic) => (
+            {order.group(props.results).items.map((comic) => (
               <ComicCard
                 comic={comic}
                 key={comic.id}

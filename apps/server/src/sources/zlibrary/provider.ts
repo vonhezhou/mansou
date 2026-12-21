@@ -61,7 +61,7 @@ export class ZlibraryProvider implements SourceProvider {
       this.quality?.record("comic", ZLIBRARY_KEY, "zlibrary-v1", {
         operation: "search",
         elapsedMs: performance.now() - started,
-        nonempty: result.books.length > 0,
+        ...this.quality.searchEvidence(result.books, (book) => book.title),
       });
     } catch (error) {
       this.quality?.record("comic", ZLIBRARY_KEY, "zlibrary-v1", {

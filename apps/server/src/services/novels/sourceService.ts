@@ -449,7 +449,7 @@ export class NovelSourceService {
               this.quality?.record("novel", source.id, sourceFingerprint(source.source), {
                 operation: "search",
                 elapsedMs: performance.now() - started,
-                nonempty: result.books.length > 0,
+                ...this.quality.searchEvidence(result.books, (book) => book.title),
               });
               return {
                 sourceId: source.id,
@@ -504,6 +504,7 @@ export class NovelSourceService {
                 options.signal,
                 this.timeoutMs + 3000,
                 work,
+                intent === "probe" || page === 1 ? key : undefined,
               )
             : await work(options.signal);
           return { ...result, probe: intent === "probe" };

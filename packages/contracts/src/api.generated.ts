@@ -1660,6 +1660,10 @@ export interface components {
         successCount: number;
         failureCount: number;
         nonemptyCount: number;
+        /** @description 可评估书名匹配的首页非空搜索次数 */
+        titleSampleCount?: number;
+        /** @description 至少一个书名包含规范化关键词的搜索次数 */
+        titleMatchCount?: number;
         consecutiveFailures: number;
         meanMs: number;
         p50Ms: number;

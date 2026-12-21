@@ -27,9 +27,15 @@ export class SearchService {
     if (intent === "probe" && pageOrNext && pageOrNext !== "1")
       throw new AppError("VALIDATION_ERROR", "恢复探测仅允许第一页搜索");
     if (!this.quality) return work();
-    return this.quality.executeSearch("comic", sourceKey, intent, signal, this.timeoutMs, () => {
-      return work();
-    });
+    return this.quality.executeSearch(
+      "comic",
+      sourceKey,
+      intent,
+      signal,
+      this.timeoutMs,
+      work,
+      !pageOrNext || pageOrNext === "1" ? keyword : undefined,
+    );
   }
 
   plan(sourceKeys?: string[], includeIsolated = false, preferences: Record<string, number> = {}) {

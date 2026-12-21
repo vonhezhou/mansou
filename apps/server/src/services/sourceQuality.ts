@@ -1,3 +1,4 @@
+import { titleMatcher } from "@mansou/contracts";
 import { retryAfterDeadline } from "@mansou/core";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../errors.js";
@@ -12,6 +13,8 @@ type Bucket = {
   success: number;
   failure: number;
   nonempty: number;
+  titleSamples?: number;
+  titleMatches?: number;
   elapsedMs: number;
   maxMs: number;
   histogram: number[];
@@ -44,6 +47,7 @@ export type QualityEvent = {
   elapsedMs: number;
   errorCode?: string;
   nonempty?: boolean;
+  titleMatched?: boolean;
   cancelled?: boolean;
   retryAfterUntil?: number;
 };
@@ -95,6 +99,7 @@ export class SourceQualityService {
     key: string;
     token: string;
     probe: boolean;
+    match?: ReturnType<typeof titleMatcher>;
     controller: AbortController;
     retryAfterUntil?: number;
   }>();
@@ -130,6 +135,7 @@ export class SourceQualityService {
     signal: AbortSignal | undefined,
     timeoutMs: number,
     work: (signal: AbortSignal) => Promise<T>,
+    firstPageKeyword?: string,
   ): Promise<T> {
     signal?.throwIfAborted();
     if (this.closed) throw new AppError("APP_CLOSING", "服务正在关闭");
@@ -193,8 +199,16 @@ export class SourceQualityService {
     if (this.lastStarted.size > 2000)
       this.lastStarted.delete(this.lastStarted.keys().next().value!);
     try {
-      return await this.calls.run({ kind, key, token, probe, controller }, () =>
-        this.withSignal(combined, () => work(combined)),
+      return await this.calls.run(
+        {
+          kind,
+          key,
+          token,
+          probe,
+          controller,
+          match: firstPageKeyword?.trim() ? titleMatcher(firstPageKeyword) : undefined,
+        },
+        () => this.withSignal(combined, () => work(combined)),
       );
     } finally {
       this.active.delete(token);
@@ -262,6 +276,16 @@ export class SourceQualityService {
 
   version(kind: SourceKind, key: string) {
     return this.db.get<QualityRecord>(kind, key)?.version;
+  }
+
+  // 在原有执行边界每次只记一份样本，关键词、标题和作品列表均不入库。
+  searchEvidence<T>(items: T[] | undefined, title: (item: T) => string) {
+    const match = this.calls.getStore()?.match;
+    const nonempty = !!items?.length;
+    return {
+      nonempty,
+      titleMatched: nonempty && match ? items.some((item) => match(title(item)) > 0) : undefined,
+    };
   }
 
   record(kind: SourceKind, key: string, version: string, event: QualityEvent) {
@@ -344,6 +368,10 @@ export class SourceQualityService {
       } else {
         bucket.success++;
         if (event.nonempty) bucket.nonempty++;
+        if (event.operation === "search" && event.nonempty && event.titleMatched !== undefined) {
+          bucket.titleSamples = (bucket.titleSamples ?? 0) + 1;
+          if (event.titleMatched) bucket.titleMatches = (bucket.titleMatches ?? 0) + 1;
+        }
         const elapsed = Number.isFinite(event.elapsedMs) ? Math.max(0, event.elapsedMs) : 0;
         bucket.maxMs = Math.max(bucket.maxMs, elapsed);
         bucket.elapsedMs += elapsed;
@@ -383,6 +411,8 @@ export class SourceQualityService {
       let successes = 0,
         failures = 0,
         nonempty = 0,
+        titleSamples = 0,
+        titleMatches = 0,
         elapsed = 0;
       const histogram = [0, 0, 0, 0, 0, 0];
       for (const bucket of buckets) {
@@ -390,6 +420,8 @@ export class SourceQualityService {
         successes += bucket.success * weight;
         failures += bucket.failure * weight;
         nonempty += bucket.nonempty * weight;
+        titleSamples += (bucket.titleSamples ?? 0) * weight;
+        titleMatches += (bucket.titleMatches ?? 0) * weight;
         elapsed += bucket.elapsedMs * weight;
         bucket.histogram.forEach((count, index) => (histogram[index] += count));
       }
@@ -399,7 +431,12 @@ export class SourceQualityService {
       const speed = successes ? 100 / (1 + meanMs / 3000) : 50;
       // 空结果可用，但只有有效命中才能获得完整速度加分。
       const hitFactor = name === "search" ? (nonempty + 1) / (successes + 2) : 1;
-      const score = Math.round(0.7 * reliability + 0.3 * speed * hitFactor);
+      // 三个中性先验样本降低单次误判的影响。旧桶缺少匹配数据时维持原分。
+      const relevance = (18 * (2 * titleMatches - titleSamples)) / (titleSamples + 3);
+      const score = Math.max(
+        0,
+        Math.min(100, Math.round(0.7 * reliability + 0.3 * speed * hitFactor + relevance)),
+      );
       const recentFailure = (item.lastFailureAt ?? 0) > now - retentionMs;
       const consecutiveFailures = recentFailure || isolated(item) ? item.consecutiveFailures : 0;
       const cooldownUntil = isolated(item)
@@ -432,6 +469,12 @@ export class SourceQualityService {
         state,
         successCount: totalSuccess,
         failureCount: buckets.reduce((sum, bucket) => sum + bucket.failure, 0),
+        ...(name === "search"
+          ? {
+              titleSampleCount: buckets.reduce((n, b) => n + (b.titleSamples ?? 0), 0),
+              titleMatchCount: buckets.reduce((n, b) => n + (b.titleMatches ?? 0), 0),
+            }
+          : {}),
         nonemptyCount: buckets.reduce((sum, bucket) => sum + bucket.nonempty, 0),
         consecutiveFailures,
         meanMs: Math.round(meanMs),
@@ -489,7 +532,9 @@ export class SourceQualityService {
     // 搜索优先级独立于展示评分。用平滑后的非空率和速度估计快速命中的机会。
     const rank = (item: (typeof scored)[number]) => {
       const search = item.quality.operations.find((op) => op.operation === "search");
-      const hits = (search?.nonemptyCount ?? 0) + 1;
+      // 有明确书名证据时才扣除不相关的非空结果，旧样本仍沿用原权重。
+      const misses = (search?.titleSampleCount ?? 0) - (search?.titleMatchCount ?? 0);
+      const hits = (search?.nonemptyCount ?? 0) - misses + 1;
       const attempts = (search?.successCount ?? 0) + (search?.failureCount ?? 0) + 2;
       const speed = 1 / (1 + (search?.successCount ? search.meanMs : 3000) / 1500);
       const priority =

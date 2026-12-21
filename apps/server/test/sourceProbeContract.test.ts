@@ -125,9 +125,12 @@ it("漫画 Worker 与小说宿主通过真实 HTTP 解析 Retry-After，人工�
     expect(calls).toBe(4);
     expect(
       context.quality.snapshot("comic", "probe").operations.find((op) => op.operation === "search"),
-    ).toMatchObject({ successCount: 2, failureCount: 0, nonemptyCount: 0 });
+    ).toMatchObject({ successCount: 2, failureCount: 0, nonemptyCount: 0, titleSampleCount: 0 });
     expect((await app.inject("/api/v1/search/probe?keyword=test")).statusCode).toBe(200);
-    expect((await context.novelSources.search("test", 1)).results).toHaveLength(1);
+    expect((await context.novelSources.search("契 约", 1)).results).toHaveLength(1);
+    expect(
+      context.quality.snapshot("novel", key).operations.find((op) => op.operation === "search"),
+    ).toMatchObject({ titleSampleCount: 3, titleMatchCount: 1 });
     limited = true;
     expect((await app.inject("/api/v1/search/probe?keyword=test")).statusCode).toBe(500);
     expect((await context.novelSources.search("test", 1)).sources[0].error?.code).toBe(

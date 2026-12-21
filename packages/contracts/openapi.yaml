@@ -2895,6 +2895,12 @@ components:
               successCount: { type: integer }
               failureCount: { type: integer }
               nonemptyCount: { type: integer }
+              titleSampleCount:
+                type: integer
+                description: 可评估书名匹配的首页非空搜索次数
+              titleMatchCount:
+                type: integer
+                description: 至少一个书名包含规范化关键词的搜索次数
               consecutiveFailures: { type: integer }
               meanMs: { type: integer }
               p50Ms: { type: integer }

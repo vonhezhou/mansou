@@ -9,3 +9,4 @@ export type DownloadTask = components["schemas"]["DownloadTask"];
 export type ApiError = components["schemas"]["ApiError"];
 export { openApiDocument } from "./openapi.generated.js";
 export type { paths, components, operations } from "./api.generated.js";
+export { titleMatcher } from "./titleMatch.js";

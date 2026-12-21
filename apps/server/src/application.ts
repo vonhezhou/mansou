@@ -72,9 +72,12 @@ export function createApplication(
           elapsedMs,
           errorCode,
           retryAfterUntil,
-          nonempty:
-            operation === "search" &&
-            Boolean((result as { comics?: unknown[] } | undefined)?.comics?.length),
+          ...(operation === "search"
+            ? quality.searchEvidence(
+                (result as { comics?: { title: string }[] } | undefined)?.comics,
+                (comic) => comic.title,
+              )
+            : {}),
         });
       },
     }),

@@ -245,13 +245,17 @@ export class NovelEngineExecutor {
       };
       const tracked = operations[operation];
       if (tracked) {
-        const search = resultValue as { books?: unknown[]; error?: { code: string } } | undefined;
+        const search = resultValue as
+          | { books?: { name: string }[]; error?: { code: string } }
+          | undefined;
         this.quality?.record("novel", scope, fingerprint, {
           operation: tracked,
           elapsedMs: performance.now() - started,
           cancelled: signal.aborted,
           errorCode: errorCode ?? search?.error?.code,
-          nonempty: operation === "search" && Boolean(search?.books?.length),
+          ...(operation === "search"
+            ? this.quality.searchEvidence(search?.books, (book) => book.name)
+            : {}),
         });
       }
     }

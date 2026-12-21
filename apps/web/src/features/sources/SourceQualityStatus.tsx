@@ -185,6 +185,12 @@ export function SourceQualityStatus({
                     "%"}
               </p>
             )}
+            {!!item.titleSampleCount && (
+              <p>
+                书名匹配率 {Math.round((100 * (item.titleMatchCount ?? 0)) / item.titleSampleCount)}
+                %（首页非空搜索中 {item.titleMatchCount ?? 0}/{item.titleSampleCount} 次）
+              </p>
+            )}
             {item.successCount > 0 && (
               <p>
                 成功请求平均 {item.meanMs} ms · P50 ≤ {item.p50Ms} ms · P95 ≤ {item.p95Ms} ms

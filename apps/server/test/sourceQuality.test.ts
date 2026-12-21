@@ -589,3 +589,34 @@ it.each(["comic", "novel"] as const)(
     expect(plan()).toHaveLength(6);
   },
 );
+
+it("多次返回无关书名的快源排在匹配源之后，历史非空记录不计为不匹配", () => {
+  for (const [key, matched, ms] of [
+    ["fast", false, 100],
+    ["legacy", undefined, 100],
+    ["relevant", true, 2000],
+  ] as const) {
+    quality.register("comic", key, "v1");
+    for (let i = 0; i < 8; i++)
+      quality.record("comic", key, "v1", {
+        operation: "search",
+        elapsedMs: ms,
+        nonempty: true,
+        titleMatched: matched,
+      });
+  }
+  const order = quality.plan("comic", [{ key: "fast" }, { key: "relevant" }]);
+  expect(order.sources.map((row) => row.sourceKey)).toEqual(["relevant", "fast"]);
+  expect(quality.snapshot("comic", "legacy").score).toBeGreaterThan(
+    quality.snapshot("comic", "fast").score,
+  );
+  expect(quality.snapshot("comic", "legacy").operations[0]).toMatchObject({
+    titleSampleCount: 0,
+    nonemptyCount: 8,
+  });
+  now += 8 * 24 * 3600000;
+  expect(quality.snapshot("comic", "relevant").operations[0]).toMatchObject({
+    titleSampleCount: 0,
+    titleMatchCount: 0,
+  });
+});

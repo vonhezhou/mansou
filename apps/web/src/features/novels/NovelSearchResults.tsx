@@ -1,6 +1,7 @@
+import { titleOrder, byRelevance } from "../../lib/titleOrder.js";
 import { useSourceCollapse } from "../../hooks/useSourceCollapse.js";
 import { SourceResultGroup } from "../search/SourceResultGroup.js";
-import { memo, useState } from "react";
+import { memo, useState, useMemo } from "react";
 import type { NovelOrigin, NovelSearch } from "../../api/novels.js";
 import { AsyncImage } from "../../app/AsyncImage.js";
 import { Icon } from "../../app/Icon.js";
@@ -66,11 +67,13 @@ const BookCard = memo(function BookCard({
 // 流式搜索保留已返回源的对象引用，后续结果不必重复渲染此前的整组卡片。
 const SourceResults = memo(function SourceResults({
   source,
+  books,
   busy,
   onOpen,
   collapsed,
   onToggle,
 }: {
+  books: NovelSearch["sources"][number]["books"];
   source: NovelSearch["sources"][number];
   collapsed: boolean;
   onToggle: (key: string) => void;
@@ -86,7 +89,7 @@ const SourceResults = memo(function SourceResults({
       onToggle={onToggle}
     >
       <div className="cards">
-        {source.books.map((book) => {
+        {books.map((book) => {
           const origin: NovelOrigin = {
             ...book,
             sourceId: source.sourceId,
@@ -116,7 +119,22 @@ export const NovelSearchResults = memo(function NovelSearchResults({
 }: Props) {
   const [layout, setLayout] = useState<"grid" | "list">("grid");
   const [grouping, setGrouping] = useState<"grouped" | "flat">("grouped");
-  const groupedSources = result?.sources.filter((source) => source.status !== "error") ?? [];
+  const order = useMemo(
+    () =>
+      titleOrder(
+        result?.keyword ?? "",
+        (book: NovelSearch["sources"][number]["books"][number]) => book.name,
+      ),
+    [result?.keyword],
+  );
+  const groupedSources = byRelevance(
+    result?.sources.filter((source) => source.status !== "error") ?? [],
+    (source) => order.group(source.books).best,
+  );
+  const flatOrder = useMemo(
+    () => titleOrder(result?.keyword ?? "", (book: Book) => book.name),
+    [result?.keyword],
+  );
   const collapse = useSourceCollapse(
     `${result?.keyword ?? ""}:${result?.page ?? 0}`,
     groupedSources.map((source) => source.sourceId),
@@ -242,24 +260,36 @@ export const NovelSearchResults = memo(function NovelSearchResults({
       )}
       {result && aggregate && grouping === "grouped" ? (
         <div className="aggregate-results">
-          {result.sources
-            .filter((source) => source.status !== "error")
-            .map((source) => (
-              <SourceResults
-                key={source.sourceId}
-                source={source}
-                busy={busy}
-                onOpen={onOpen}
-                collapsed={collapse.isCollapsed(source.sourceId)}
-                onToggle={collapse.toggleSource}
-              />
-            ))}
+          {groupedSources.map((source) => (
+            <SourceResults
+              key={source.sourceId}
+              source={source}
+              books={order.group(source.books).items}
+              busy={busy}
+              onOpen={onOpen}
+              collapsed={collapse.isCollapsed(source.sourceId)}
+              onToggle={collapse.toggleSource}
+            />
+          ))}
         </div>
       ) : (
         <div className="cards">
-          {result?.results.map((book, index) => (
-            <BookCard key={index} book={book} busy={busy} onOpen={onOpen} />
-          ))}
+          {result &&
+            flatOrder
+              .group(result.results)
+              .items.map((book) => (
+                <BookCard
+                  key={JSON.stringify([
+                    book.origins[0]?.sourceId,
+                    book.origins[0]?.bookUrl,
+                    book.name,
+                    book.author,
+                  ])}
+                  book={book}
+                  busy={busy}
+                  onOpen={onOpen}
+                />
+              ))}
         </div>
       )}
       {result && (

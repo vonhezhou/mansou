@@ -79,6 +79,17 @@ describe("source protocol (worker)", () => {
     ).toBe("hello");
     expect(events.find((event) => event.source?.sourceKey === "missing").source.error).toBeTruthy();
     expect(result.body).not.toContain("Source not loaded");
+    const stats = () =>
+      built.context.quality
+        .snapshot("comic", "protocol")
+        .operations.find((op) => op.operation === "search");
+    const before = stats()!;
+    await built.context.search.search("protocol", "ＯＰＴＩＯＮＳ");
+    await built.context.search.search("protocol", "options", "2");
+    expect(stats()).toMatchObject({
+      titleSampleCount: before.titleSampleCount! + 1,
+      titleMatchCount: before.titleMatchCount! + 1,
+    });
   });
 
   it("reports actual capabilities and preserves search options and normalized results", async () => {
