@@ -3,7 +3,10 @@ import type { components } from "@mansou/contracts";
 import { once } from "node:events";
 import { withCancellation } from "./cancellation.js";
 
-type SearchEvent = components["schemas"]["NovelSearchEvent" | "ComicSearchEvent"];
+type SearchEvent = components["schemas"][
+  | "NovelSearchEvent"
+  | "ComicSearchEvent"
+  | "SourceSpeedEvent"];
 
 export function searchStream(
   reply: FastifyReply,

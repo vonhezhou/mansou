@@ -1,3 +1,4 @@
+import { registerSourceSpeedRoutes } from "./routes/sourceSpeed.js";
 import { registerNovelRoutes } from "./routes/novels.js";
 import { createApplication, type Application } from "./application.js";
 import { readConfig, validateConfig, type AppConfig } from "./config/config.js";
@@ -47,6 +48,7 @@ export async function buildApp(
     app.log.error({ error }, "Background operation failed"),
   );
   app.addHook("preClose", async () => {
+    context.sourceSpeed.close();
     await Promise.all([
       context.downloads.close(),
       context.novelDownloads.close(),
@@ -112,6 +114,7 @@ export async function buildApp(
         await registerSourceRepositoryRoutes(api, context);
         await registerSourceRoutes(api, context);
         await registerSearchRoutes(api, context);
+        await registerSourceSpeedRoutes(api, context);
         await registerNovelRoutes(api, context);
         await registerComicRoutes(api, context);
         await registerImageRoutes(api, context);

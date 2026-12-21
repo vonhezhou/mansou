@@ -1,3 +1,4 @@
+import { useSourceSpeed } from "../sources/useSourceSpeed.js";
 import { SourceQualityStatus } from "../sources/SourceQualityStatus.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { novelApi, type NovelState } from "../../api/novels.js";
@@ -58,7 +59,19 @@ export function NovelSourceList({ state, busy, run, onChange, onEdit }: Props) {
   const selection = [...selected].filter((id) => ids.has(id));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pages);
-  const visible = filtered.slice((current - 1) * pageSize, current * pageSize);
+  const enabledGroups = new Set(state.subscriptions.filter((s) => s.enabled).map((s) => s.id));
+  const speed = useSourceSpeed(
+    "novel",
+    filtered.map((s) => ({
+      key: s.id,
+      quality: s.quality,
+      enabled:
+        s.enabled && enabledGroups.has(s.groupId) && s.searchSupported && s.downloadSupported,
+    })),
+    busy,
+  );
+  const ordered = speed.sorted ? [...filtered].sort((a, b) => speed.compare(a.id, b.id)) : filtered;
+  const visible = ordered.slice((current - 1) * pageSize, current * pageSize);
   const allOnPage = visible.length > 0 && visible.every((source) => selected.has(source.id));
   const toggle = (id: string) =>
     setSelected((old) => {
@@ -187,6 +200,7 @@ export function NovelSourceList({ state, busy, run, onChange, onEdit }: Props) {
       <p className="muted">
         “支持”表示规则在当前实现范围内，不代表站点实时可用。订阅源编辑后另存为自定义源。
       </p>
+      {speed.controls(selection)}
       <div className="novel-source-batch" aria-label="书源批量操作">
         <label className="novel-checkbox">
           <input
@@ -292,10 +306,11 @@ export function NovelSourceList({ state, busy, run, onChange, onEdit }: Props) {
                 下载 <b>{source.downloadSupported ? "支持" : "不支持"}</b>
               </span>
             </div>
+            {speed.card(source.id)}
             <SourceQualityStatus
               kind="novel"
               sourceKey={source.id}
-              quality={source.quality}
+              quality={speed.qualities.get(source.id)}
               enabled={source.enabled}
             />
             <div className="source-actions">

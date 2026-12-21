@@ -1,4 +1,4 @@
-import { ProxyAgent } from "undici";
+import { Agent, ProxyAgent } from "undici";
 import type { RuntimeOptions } from "../options.js";
 
 function normalizeProxyUrl(proxy: string) {
@@ -16,7 +16,10 @@ function normalizeProxyUrl(proxy: string) {
 export function createNetwork(config: Pick<RuntimeOptions, "proxy" | "noProxy">) {
   const lifetime = new AbortController();
   const proxyUrl = normalizeProxyUrl(config.proxy);
-  const proxyDispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
+  // 让试搜建立的连接短期可复用，服务端仍可提前关闭。
+  const options = { keepAliveTimeout: 30000, keepAliveMaxTimeout: 60000 };
+  const direct = new Agent(options);
+  const proxyDispatcher = proxyUrl ? new ProxyAgent({ uri: proxyUrl, ...options }) : undefined;
 
   function noProxyRules() {
     return config.noProxy
@@ -44,8 +47,8 @@ export function createNetwork(config: Pick<RuntimeOptions, "proxy" | "noProxy">)
       ...init,
       headers,
       signal: init.signal ? AbortSignal.any([init.signal, lifetime.signal]) : lifetime.signal,
-      dispatcher: shouldBypassProxy(input) ? undefined : proxyDispatcher,
-    } as RequestInit & { dispatcher?: ProxyAgent });
+      dispatcher: shouldBypassProxy(input) ? direct : proxyDispatcher,
+    } as RequestInit & { dispatcher?: Agent | ProxyAgent });
   }
 
   function getProxyUrl() {
@@ -62,7 +65,7 @@ export function createNetwork(config: Pick<RuntimeOptions, "proxy" | "noProxy">)
     getNoProxyRules,
     close: async () => {
       lifetime.abort();
-      await proxyDispatcher?.destroy();
+      await Promise.all([direct.destroy(), proxyDispatcher?.destroy()]);
     },
   };
 }

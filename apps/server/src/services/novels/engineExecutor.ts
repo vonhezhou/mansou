@@ -20,6 +20,38 @@ export class NovelEngineExecutor {
   ) {
     this.sessions = new NovelSessionStore(storage);
   }
+  private idle?: Worker;
+  private warming = false;
+  private createWorker() {
+    const entry = new URL(
+      import.meta.url.endsWith(".ts") ? "./engineWorker.ts" : "./engineWorker.js",
+      import.meta.url,
+    );
+    const url = entry.pathname.endsWith(".ts")
+      ? new URL(
+          `data:text/javascript,${encodeURIComponent(`import {createRequire} from 'node:module'; const {tsImport}=createRequire(${JSON.stringify(import.meta.url)})('tsx/esm/api'); await tsImport(${JSON.stringify(entry.href)}, ${JSON.stringify(import.meta.url)});`)}`,
+        )
+      : entry;
+    return new Worker(url, {
+      execArgv: [],
+      workerData: { timeoutMs: this.timeoutMs },
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+    });
+  }
+
+  // 只准备空白线程。首次派发后即移出，任务结束时销毁，绝不跨源复用脚本环境。
+  warmUp() {
+    this.warming = true;
+    if (this.closed || this.active || this.idle) return;
+    const worker = (this.idle = this.createWorker());
+    const discard = () => {
+      if (this.idle === worker) this.idle = undefined;
+    };
+    worker.once("error", discard);
+    worker.once("exit", discard);
+    worker.unref();
+  }
+
   execute<T>(
     operation: "search" | "catalog" | "chapter" | "login",
     args: unknown[],
@@ -88,20 +120,9 @@ export class NovelEngineExecutor {
     let errorCode: string | undefined;
     try {
       signal.throwIfAborted();
-      const entry = new URL(
-        import.meta.url.endsWith(".ts") ? "./engineWorker.ts" : "./engineWorker.js",
-        import.meta.url,
-      );
-      const url = entry.pathname.endsWith(".ts")
-        ? new URL(
-            `data:text/javascript,${encodeURIComponent(`import {createRequire} from 'node:module'; const {tsImport}=createRequire(${JSON.stringify(import.meta.url)})('tsx/esm/api'); await tsImport(${JSON.stringify(entry.href)}, ${JSON.stringify(import.meta.url)});`)}`,
-          )
-        : entry;
-      worker = new Worker(url, {
-        execArgv: [],
-        workerData: { operation, args, timeoutMs: this.timeoutMs },
-        resourceLimits: { maxOldGenerationSizeMb: 128 },
-      });
+      worker = this.idle ?? this.createWorker();
+      this.idle = undefined;
+      worker.ref();
       const running = worker;
       const controller = new AbortController();
       const requestSignal = AbortSignal.any([signal, controller.signal]);
@@ -195,6 +216,11 @@ export class NovelEngineExecutor {
           });
           running.once("error", (error) => finish(error));
           running.once("exit", () => finish(new SourceError("SOURCE_ERROR", "小说工作线程已退出")));
+          try {
+            running.postMessage({ operation, args });
+          } catch (error) {
+            finish(error);
+          }
         });
         resultValue = result;
         return result;
@@ -211,6 +237,7 @@ export class NovelEngineExecutor {
         this.queue.delete(next);
         next();
       } else this.active--;
+      if (this.warming && !this.active) this.warmUp();
       const operations: Record<string, QualityOperation> = {
         search: "search",
         catalog: "catalog",
@@ -338,6 +365,6 @@ export class NovelEngineExecutor {
   async close() {
     this.closed = true;
     for (const controller of this.controllers) controller.abort();
-    await Promise.allSettled([...this.running]);
+    await Promise.allSettled([...this.running, this.idle?.terminate()]);
   }
 }

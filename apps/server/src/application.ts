@@ -1,3 +1,4 @@
+import { SourceSpeedService } from "./services/sourceSpeed.js";
 import { DownloadDirectory } from "./services/downloadDirectory.js";
 import { NovelEngineExecutor } from "./services/novels/engineExecutor.js";
 import path from "node:path";
@@ -131,6 +132,18 @@ export function createApplication(
     onError,
     quality,
   );
+  const sourceSpeed = new SourceSpeedService(
+    storage,
+    sources,
+    search,
+    novelSources,
+    quality,
+    () =>
+      [...downloadRepository.all(), ...novelDownloads.all()].some(
+        (task) => task.status === "queued" || task.status === "running",
+      ),
+    onError,
+  );
   let initialization: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
   return {
@@ -145,6 +158,7 @@ export function createApplication(
     novelSources,
     novelDownloads,
     novelEngine,
+    sourceSpeed,
     storage,
     zlibrary,
     auth,
@@ -158,10 +172,13 @@ export function createApplication(
         await sources.loadInstalled();
         await downloads.init();
         novelDownloads.init();
+        novelEngine.warmUp();
+        sourceSpeed.start();
       })());
     },
     close() {
       return (closing ??= (async () => {
+        sourceSpeed.close();
         quality.close();
         zlibrary.close();
         await initialization?.catch(() => undefined);

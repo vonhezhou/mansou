@@ -115,6 +115,9 @@ export class SourceQualityService {
   withSignal<T>(signal: AbortSignal | undefined, work: () => T): T {
     return signal ? this.scope.run(signal, work) : work();
   }
+  get searching() {
+    return this.active.size > 0;
+  }
   currentSignal() {
     return this.scope.getStore();
   }

@@ -1,3 +1,4 @@
+import { useSourceSpeed } from "./useSourceSpeed.js";
 import { SourceQualityStatus } from "./SourceQualityStatus.js";
 import { useState } from "react";
 import type { SourceMetadata } from "../../types.js";
@@ -33,6 +34,16 @@ export function InstalledSourcesList(props: InstalledSourcesListProps) {
         (status === "all" || Boolean(source.enabled) === (status === "enabled")),
     )
     .sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite));
+  const speed = useSourceSpeed(
+    "comic",
+    sources.map((s) => ({
+      key: s.key,
+      quality: s.quality,
+      enabled: !!s.enabled && s.hasSearch !== false,
+    })),
+    props.busy,
+  );
+  if (speed.sorted) sources.sort((a, b) => speed.compare(a.key, b.key));
   const selection = useSourceSelection(
     sources.map((source) => source.key),
     JSON.stringify([favoritesOnly, query, status]),
@@ -69,6 +80,7 @@ export function InstalledSourcesList(props: InstalledSourcesListProps) {
         仅看收藏（{props.sourceMetadata.filter((source) => source.favorite).length}）
       </label>
       <p className="muted">收藏优先显示，更新和重载会保留收藏。</p>
+      {speed.controls(selection.selection)}
       {selection.controls}
       {sources.length > 0 ? (
         <div className="source-list installed-source-grid">
@@ -121,10 +133,11 @@ export function InstalledSourcesList(props: InstalledSourcesListProps) {
                     </span>
                   </div>
                   <SourceHealthStatus health={source.health} />
+                  {speed.card(source.key)}
                   <SourceQualityStatus
                     kind="comic"
                     sourceKey={source.key}
-                    quality={source.quality}
+                    quality={speed.qualities.get(source.key)}
                     enabled={Boolean(source.enabled)}
                   />
                   <div className="source-actions">

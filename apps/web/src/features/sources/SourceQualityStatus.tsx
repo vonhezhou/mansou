@@ -173,9 +173,21 @@ export function SourceQualityStatus({
               成功 {item.successCount} 次 / 失败 {item.failureCount} 次 / 连续失败{" "}
               {item.consecutiveFailures} 次
             </p>
+            {item.successCount + item.failureCount > 0 && (
+              <p>
+                成功率{" "}
+                {Math.round((100 * item.successCount) / (item.successCount + item.failureCount))}%{" "}
+                {item.operation === "search" &&
+                  " · 命中率 " +
+                    Math.round(
+                      (100 * item.nonemptyCount) / (item.successCount + item.failureCount),
+                    ) +
+                    "%"}
+              </p>
+            )}
             {item.successCount > 0 && (
               <p>
-                成功请求平均 {item.meanMs} ms · P95 ≤ {item.p95Ms} ms
+                成功请求平均 {item.meanMs} ms · P50 ≤ {item.p50Ms} ms · P95 ≤ {item.p95Ms} ms
               </p>
             )}
             {item.lastError && (

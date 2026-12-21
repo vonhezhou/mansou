@@ -286,10 +286,17 @@ export class SourceService implements SourceRegistry {
     });
   }
   async metadata() {
+    const searchable = new Set(
+      this.manager
+        .list()
+        .filter((source) => source.capabilities.search)
+        .map((source) => source.key),
+    );
     const sources = await this.repository.withAvailableUpdates(
       this.storage.listSources().map((source) => ({
         ...source,
         favorite: source.favorite === 1,
+        hasSearch: searchable.has(source.key),
         canUninstall: this.repository.canUninstall(source.script_path),
         health: this.manager.health(source.key),
         quality: this.quality?.snapshot("comic", source.key),
@@ -302,6 +309,7 @@ export class SourceService implements SourceRegistry {
     const state = this.native.state();
     return {
       ...this.native.info(),
+      hasSearch: true,
       enabled: Number(state.enabled),
       favorite: state.favorite,
       canUninstall: false,

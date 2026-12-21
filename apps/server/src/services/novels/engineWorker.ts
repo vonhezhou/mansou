@@ -57,31 +57,32 @@ const host: RuntimeHost = (method, args) => {
   if (response.error) throw new SourceError(response.code ?? "SOURCE_ERROR", response.error);
   return response.value;
 };
-try {
-  const args = workerData.args;
-  const options = { timeoutMs: workerData.timeoutMs, fetcher, host };
-  let result: unknown;
-  switch (workerData.operation) {
-    case "search":
-      result = await searchOne(args[0], args[1], args[2], options);
-      break;
-    case "catalog":
-      result = await loadCatalog(args[0], args[1], options);
-      break;
-    case "chapter":
-      result = await loadChapter(args[0], args[1], args[2], options);
-      break;
-    case "login":
-      result = await loginSource(args[0], args[1], options);
-      break;
-    default:
-      throw new Error("未知书源操作");
+port.once("message", async ({ operation, args }) => {
+  try {
+    const options = { timeoutMs: workerData.timeoutMs, fetcher, host };
+    let result: unknown;
+    switch (operation) {
+      case "search":
+        result = await searchOne(args[0], args[1], args[2], options);
+        break;
+      case "catalog":
+        result = await loadCatalog(args[0], args[1], options);
+        break;
+      case "chapter":
+        result = await loadChapter(args[0], args[1], args[2], options);
+        break;
+      case "login":
+        result = await loginSource(args[0], args[1], options);
+        break;
+      default:
+        throw new Error("未知书源操作");
+    }
+    port.postMessage({ type: "result", result });
+  } catch (error) {
+    port.postMessage({
+      type: "error",
+      code: error instanceof SourceError ? error.code : "SOURCE_ERROR",
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
-  port.postMessage({ type: "result", result });
-} catch (error) {
-  port.postMessage({
-    type: "error",
-    code: error instanceof SourceError ? error.code : "SOURCE_ERROR",
-    message: error instanceof Error ? error.message : String(error),
-  });
-}
+});

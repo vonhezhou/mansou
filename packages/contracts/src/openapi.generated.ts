@@ -705,6 +705,82 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/v1/sources/speed": {
+      post: {
+        operationId: "measureSourceSpeed",
+        summary: "使用实际首页搜索测速，按行返回进度，不返回作品或保存关键词",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                additionalProperties: false,
+                required: ["kind", "sourceKeys", "keyword"],
+                properties: {
+                  kind: { type: "string", enum: ["comic", "novel"] },
+                  sourceKeys: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 2000,
+                    items: { type: "string", minLength: 1, maxLength: 500 },
+                  },
+                  keyword: { type: "string", minLength: 1, maxLength: 100 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "每行一个事件，忽略空白心跳行",
+            content: {
+              "application/x-ndjson": { schema: { $ref: "#/components/schemas/SourceSpeedEvent" } },
+            },
+          },
+          default: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/settings/source-speed": {
+      get: {
+        operationId: "getSourceSpeedSettings",
+        responses: {
+          "200": {
+            description: "实例级自动测速开关和当日预算",
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/SourceSpeedSettings" } },
+            },
+          },
+          default: { $ref: "#/components/responses/Error" },
+        },
+      },
+      put: {
+        operationId: "setSourceSpeedSettings",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                additionalProperties: false,
+                required: ["enabled"],
+                properties: { enabled: { type: "boolean", default: false } },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "更新后的实例级自动测速设置",
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/SourceSpeedSettings" } },
+            },
+          },
+          default: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/search/plan": {
       post: {
         operationId: "planComicSearch",
@@ -2398,6 +2474,56 @@ export const openApiDocument = {
           },
         },
       },
+      SourceSpeedSettings: {
+        type: "object",
+        required: ["enabled", "used", "dailyLimit", "active"],
+        properties: {
+          enabled: { type: "boolean" },
+          used: { type: "integer" },
+          dailyLimit: { type: "integer" },
+          active: { type: "boolean" },
+        },
+      },
+      SourceSpeedEvent: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["type", "total"],
+            properties: { type: { type: "string", enum: ["start"] }, total: { type: "integer" } },
+          },
+          {
+            type: "object",
+            required: ["type", "sourceKey"],
+            properties: {
+              type: { type: "string", enum: ["running"] },
+              sourceKey: { type: "string" },
+            },
+          },
+          {
+            type: "object",
+            required: ["type", "sourceKey", "status", "elapsedMs", "count"],
+            properties: {
+              type: { type: "string", enum: ["result"] },
+              sourceKey: { type: "string" },
+              status: { type: "string", enum: ["hit", "empty", "failed", "skipped"] },
+              elapsedMs: { type: "integer" },
+              count: { type: "integer" },
+              message: { type: "string" },
+              quality: { $ref: "#/components/schemas/SourceQuality" },
+            },
+          },
+          {
+            type: "object",
+            required: ["type"],
+            properties: { type: { type: "string", enum: ["complete"] } },
+          },
+          {
+            type: "object",
+            required: ["type", "message"],
+            properties: { type: { type: "string", enum: ["error"] }, message: { type: "string" } },
+          },
+        ],
+      },
       SourceQuality: {
         type: "object",
         required: ["score", "state", "checkedAt", "operations"],
@@ -2567,6 +2693,7 @@ export const openApiDocument = {
       SourceMetadata: {
         type: "object",
         properties: {
+          hasSearch: { type: "boolean" },
           quality: { $ref: "#/components/schemas/SourceQuality" },
           favorite: { type: "boolean" },
           subscriptionId: { type: "string" },

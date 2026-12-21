@@ -55,8 +55,12 @@ it("按功能展示推测依据，疑似失效不改变启用状态和配置入�
         />,
       ),
     );
-    expect(container.querySelector("summary")?.textContent).toContain("疑似失效");
-    expect(container.querySelector("summary")?.textContent).toContain("详情连续失败 3 次");
+    expect(container.querySelector("article .source-health summary")?.textContent).toContain(
+      "疑似失效",
+    );
+    expect(container.querySelector("article .source-health summary")?.textContent).toContain(
+      "详情连续失败 3 次",
+    );
     expect(container.textContent).toContain("搜索 · 近期可用");
     expect(container.textContent).toContain("最近成功：");
     expect(container.textContent).toContain("源执行出错");

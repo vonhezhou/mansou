@@ -276,12 +276,16 @@ data: [{"id":"task-id","status":"running"}]
 
 `POST /api/v1/search/plan` 接受漫画源 `sourceKeys`、`includeIsolated` 和浏览器偏好 `preferences`。响应 `sources` 按执行优先级排列，包含 `sourceKey`、`groupKey`、`quality` 和 `intent`（`normal` / `probe` / `manual`）。普通队列最多追加一个到期源，以 `probe` 执行第一页搜索；`skipped` 返回隔离或恢复观察跳过记录及 `reason`。计划不预占额度，执行时重新原子校验。服务端聚合按站点组轮转，优先启动普通源。
 
+漫画和小说测速使用 `POST /api/v1/sources/speed`，请求示例为 `{"kind":"comic","sourceKeys":["example"],"keyword":"海贼王"}`。小说传 `kind=novel` 和书源 ID。每次 1–2000 项，关键词去除首尾空白后 1–100 字符。NDJSON 依次返回去重后的 `start.total`、各源的 `running` 和 `result`、最后的 `complete`。跳过项可能直接返回结果。结果包含 `sourceKey`、`elapsedMs`、`count`、`status`（`hit`、`empty`、`failed`、`skipped`），可附带 `message` 和 `quality`，不返回作品。忽略空白心跳，收到 `error` 或缺少完成事件按中断处理。断开连接取消测速。
+
+`GET /api/v1/settings/source-speed` 查询实例级自动测速，`PUT` 同路径提交 `{"enabled":true}` 或 `{"enabled":false}`。返回开关 `enabled`、当日已用次数 `used`、上限 `dailyLimit` 和后台执行状态 `active`。默认关闭。手动测速和预热不消耗自动额度，详见[测速规则](source-ranking-plan.md#搜索测速和预热)。
+
 网页漫画聚合使用 `POST /api/v1/search/stream`，在计划参数基础上增加非空 `keyword`，`sourceKeys` 需包含 1–2000 项。服务端生成计划并执行，客户端无需先调用计划接口。响应为 `application/x-ndjson`，每行一个 JSON 事件，忽略空白心跳行。先接收 `start.sources` 中的候选和跳过信息，随后按完成顺序接收 `source.source` 中的单源结果、错误或执行时跳过项。计划已跳过的源不再发送单源事件。收到全部已安排项和 `complete` 后才算完成。遇到 `error` 或断流可保留已收到的结果，取消请求会停止后续调度。需要一次性 JSON 响应时仍可用 `GET /api/v1/search`。
 
 `GET /api/v1/search/{sourceKey}` 的 `intent` 默认 `normal`，不能绕过隔离；执行计划时原样传回该项 `intent`。只有明确的用户重试操作传 `manual`，它可绕过自动等待，但不能绕过人工停用、同源互斥、上游 `Retry-After`，也不能提前完成两阶段恢复。`probe` 仅允许第一页、到期探测，并与小说共享实例级自动探测并发 1。门禁返回 `409 SOURCE_ISOLATED`，占用冲突返回 `409 SOURCE_PROBE_BUSY`；均不计为源失败。聚合响应将这类执行时冲突转为 `skipped` 与 `reason`，自动探测项带 `probe=true`。
 
 小说 `POST /api/v1/novels/search` 同样接受 `includeIsolated` 和 `preferences`。默认 `includeIsolated=false`，偏好范围 0–10；开启代表人工显式重试，受上述门禁约束。流式 `start` 的 `candidateSources` 是候选数，`skippedSources` 是计划跳过项，`totalSources` 是安排执行数；正常结束 `completedSources=totalSources`，候选数等于安排执行数加计划跳过数。执行时发生互斥或隔离冲突的已安排项返回 `status=skipped`、`skipReason`，仍计入已完成安排，不应显示为源失败或单独结果组；自动探测项带 `probe=true`。全部源隔离但有到期源时至多安排一次探测，无到期源时执行数为 0，均返回开始和完成事件。
 
-退避间隔为 5 分钟 → 30 分钟 → 2 小时 → 12 小时 → 24 小时 → 7 天，上限七天。首次探测成功进入恢复观察，至少五分钟后再次成功才恢复；失败继续退避。探测绑定真实搜索，服务空闲时不主动访问源，不承诺固定恢复发现时限。完整规则见[源质量方案](source-ranking-plan.md)。
+退避间隔为 5 分钟 → 30 分钟 → 2 小时 → 12 小时 → 24 小时 → 7 天，上限七天。首次探测成功进入恢复观察，至少五分钟后再次成功才恢复；失败继续退避。隔离恢复探测绑定真实搜索，空闲时不主动访问隔离源，不承诺固定恢复发现时限。完整规则见[源质量方案](source-ranking-plan.md)。
 
 小说错误新增 `RATE_LIMITED`、`AUTH_REQUIRED` 和 `NETWORK_ERROR`，分别用于上游限流、登录或访问受限、网络连接失败。完整字段以 OpenAPI YAML 为准。

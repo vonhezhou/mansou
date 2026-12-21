@@ -1385,3 +1385,26 @@ button.recommendation-term:hover:not(:disabled) {
 .source-install-tasks p {
   margin: 8px 0;
 }
+
+.source-speed {
+  grid-column: 1 / -1;
+  margin-block: 12px;
+  padding: 12px;
+  background: var(--color-bg-soft);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.speed-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.speed-controls label,
+.speed-controls input {
+  min-width: 0;
+  max-width: 100%;
+}
+.source-speed summary {
+  cursor: pointer;
+}

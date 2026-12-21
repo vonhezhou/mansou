@@ -458,6 +458,39 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/sources/speed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 使用实际首页搜索测速，按行返回进度，不返回作品或保存关键词 */
+    post: operations["measureSourceSpeed"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/settings/source-speed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["getSourceSpeedSettings"];
+    put: operations["setSourceSpeedSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/search/plan": {
     parameters: {
       query?: never;
@@ -1565,6 +1598,43 @@ export interface components {
         };
       }[];
     };
+    SourceSpeedSettings: {
+      enabled: boolean;
+      used: number;
+      dailyLimit: number;
+      active: boolean;
+    };
+    SourceSpeedEvent:
+      | {
+          /** @enum {string} */
+          type: "start";
+          total: number;
+        }
+      | {
+          /** @enum {string} */
+          type: "running";
+          sourceKey: string;
+        }
+      | {
+          /** @enum {string} */
+          type: "result";
+          sourceKey: string;
+          /** @enum {string} */
+          status: "hit" | "empty" | "failed" | "skipped";
+          elapsedMs: number;
+          count: number;
+          message?: string;
+          quality?: components["schemas"]["SourceQuality"];
+        }
+      | {
+          /** @enum {string} */
+          type: "complete";
+        }
+      | {
+          /** @enum {string} */
+          type: "error";
+          message: string;
+        };
     SourceQuality: {
       score: number;
       /** @enum {string} */
@@ -1665,6 +1735,7 @@ export interface components {
           results: components["schemas"]["SourceBatchItem"][];
         };
     SourceMetadata: {
+      hasSearch?: boolean;
       quality?: components["schemas"]["SourceQuality"];
       favorite?: boolean;
       subscriptionId?: string;
@@ -3188,6 +3259,85 @@ export interface operations {
           "application/json": components["schemas"]["Ok"];
         };
       };
+    };
+  };
+  measureSourceSpeed: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @enum {string} */
+          kind: "comic" | "novel";
+          sourceKeys: string[];
+          keyword: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 每行一个事件，忽略空白心跳行 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/x-ndjson": components["schemas"]["SourceSpeedEvent"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  getSourceSpeedSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 实例级自动测速开关和当日预算 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSpeedSettings"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  setSourceSpeedSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @default false */
+          enabled: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description 更新后的实例级自动测速设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SourceSpeedSettings"];
+        };
+      };
+      default: components["responses"]["Error"];
     };
   };
   planComicSearch: {

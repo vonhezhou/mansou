@@ -130,6 +130,7 @@ export function useSourceSelection(
     </>
   );
   return {
+    selection,
     controls,
     visible: new Set(onBatch ? visible : ids),
     checkbox: (id: string, name: string) =>
