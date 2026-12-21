@@ -1,3 +1,4 @@
+import { streamComicSearch } from "./comicSearch.js";
 import { streamSourceBatch } from "./sourceBatch.js";
 import type { operations, components } from "@mansou/contracts";
 import { api, apiBase } from "./client.js";
@@ -48,6 +49,7 @@ export function downloadsEventUrl() {
 }
 
 export const mansouApi = {
+  streamComicSearch,
   searchPlan: (
     sourceKeys: string[],
     includeIsolated: boolean,

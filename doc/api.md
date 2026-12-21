@@ -274,7 +274,9 @@ data: [{"id":"task-id","status":"running"}]
 
 漫画源元数据和小说源列表的 `quality` 返回持久化质量评分、调度状态和各操作分类统计。`state=isolated` 为隔离，`recovering` 为首次探测成功后的恢复观察；`cooldownUntil` 表示下次允许探测的时间，到期仍不恢复普通搜索。`cooldownLevel`、`lastProbeAt` 和 `lastProbeResult` 提供退避与探测证据。七天统计可以过期，隔离状态独立持久化。`meanMs` 为成功请求的衰减平均耗时，`p50Ms` 和 `p95Ms` 为耗时直方图分位上界，零成功样本时为 0；`checkedAt` 为本次评估时间。
 
-`POST /api/v1/search/plan` 接受漫画源 `sourceKeys`、`includeIsolated` 和浏览器偏好 `preferences`。响应 `sources` 按执行优先级排列，包含 `sourceKey`、`groupKey`、`quality` 和 `intent`（`normal` / `probe` / `manual`）。普通队列最多追加一个到期源，以 `probe` 执行第一页搜索；`skipped` 返回隔离或恢复观察跳过记录及 `reason`。计划不预占额度，执行时重新原子校验。网页按站点组轮转，优先启动普通源，逐源调用搜索接口；服务端聚合使用同一决策。
+`POST /api/v1/search/plan` 接受漫画源 `sourceKeys`、`includeIsolated` 和浏览器偏好 `preferences`。响应 `sources` 按执行优先级排列，包含 `sourceKey`、`groupKey`、`quality` 和 `intent`（`normal` / `probe` / `manual`）。普通队列最多追加一个到期源，以 `probe` 执行第一页搜索；`skipped` 返回隔离或恢复观察跳过记录及 `reason`。计划不预占额度，执行时重新原子校验。服务端聚合按站点组轮转，优先启动普通源。
+
+网页漫画聚合使用 `POST /api/v1/search/stream`，在计划参数基础上增加非空 `keyword`，`sourceKeys` 需包含 1–2000 项。服务端生成计划并执行，客户端无需先调用计划接口。响应为 `application/x-ndjson`，每行一个 JSON 事件，忽略空白心跳行。先接收 `start.sources` 中的候选和跳过信息，随后按完成顺序接收 `source.source` 中的单源结果、错误或执行时跳过项。计划已跳过的源不再发送单源事件。收到全部已安排项和 `complete` 后才算完成。遇到 `error` 或断流可保留已收到的结果，取消请求会停止后续调度。需要一次性 JSON 响应时仍可用 `GET /api/v1/search`。
 
 `GET /api/v1/search/{sourceKey}` 的 `intent` 默认 `normal`，不能绕过隔离；执行计划时原样传回该项 `intent`。只有明确的用户重试操作传 `manual`，它可绕过自动等待，但不能绕过人工停用、同源互斥、上游 `Retry-After`，也不能提前完成两阶段恢复。`probe` 仅允许第一页、到期探测，并与小说共享实例级自动探测并发 1。门禁返回 `409 SOURCE_ISOLATED`，占用冲突返回 `409 SOURCE_PROBE_BUSY`；均不计为源失败。聚合响应将这类执行时冲突转为 `skipped` 与 `reason`，自动探测项带 `probe=true`。
 

@@ -56,6 +56,31 @@ describe("source protocol (worker)", () => {
       ...(payload === undefined ? {} : { payload }),
     });
 
+  it("漫画聚合流逐源回传，去重并隔离异常，空选择不退化为全源请求", async () => {
+    const post = (sourceKeys: string[]) =>
+      built.app.inject({
+        method: "POST",
+        url: "/api/v1/search/stream",
+        payload: { keyword: "hello", sourceKeys },
+      });
+    expect((await post([])).statusCode).toBe(400);
+    const result = await post(["protocol", "missing", "protocol"]);
+    expect(result.statusCode).toBe(200);
+    expect(result.headers["content-type"]).toContain("application/x-ndjson");
+    expect(result.headers["x-accel-buffering"]).toBe("no");
+    const events = result.body
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.map((event) => event.type)).toEqual(["start", "source", "source", "complete"]);
+    expect(events[0].sources).toHaveLength(2);
+    expect(
+      events.find((event) => event.source?.sourceKey === "protocol").source.result.comics[0].id,
+    ).toBe("hello");
+    expect(events.find((event) => event.source?.sourceKey === "missing").source.error).toBeTruthy();
+    expect(result.body).not.toContain("Source not loaded");
+  });
+
   it("reports actual capabilities and preserves search options and normalized results", async () => {
     const list = await built.app.inject({ method: "GET", url: "/api/v1/sources" });
     expect(list.json()[0]).toMatchObject({

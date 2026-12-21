@@ -618,5 +618,32 @@ it.each(["完成", "取消", "断开", "卸载"])(
     expect(container.querySelector('[aria-label="查看 凡人测试 的详情"]')).not.toBeNull();
     expect(container.querySelector(".search-results")?.getAttribute("aria-busy")).toBe("false");
     expect(nextPage().disabled).toBe(false);
+    if (mode === "完成") {
+      await act(async () => {
+        container
+          .querySelector("form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await act(async () => emit({ type: "start", keyword: "凡人", page: 1, totalSources: 1 }));
+      expect(container.textContent).toContain("已显示近期结果");
+      expect(container.querySelector('[aria-label="查看 凡人测试 的详情"]')).not.toBeNull();
+      await act(async () => {
+        emit({
+          type: "source",
+          elapsedMs: 1,
+          source: {
+            sourceId: origin.sourceId,
+            sourceName: origin.sourceName,
+            status: "ok",
+            elapsedMs: 1,
+            books: [],
+          },
+        });
+        emit({ type: "complete", elapsedMs: 1, cancelled: false });
+        stream.close();
+      });
+      expect(container.textContent).not.toContain("已显示近期结果");
+      expect(container.querySelector('[aria-label="查看 凡人测试 的详情"]')).toBeNull();
+    }
   },
 );

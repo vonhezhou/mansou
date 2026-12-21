@@ -78,6 +78,11 @@ export function SearchView(props: SearchViewProps) {
           }}
         />
       </section>
+      {props.showingCached && (
+        <p className="muted" role="status">
+          {props.searching ? "已显示近期结果，正在刷新…" : "包含上次搜索的结果"}
+        </p>
+      )}
       <SearchResults
         sourceName={props.sources.find((source) => source.key === resultSourceKey)?.name}
         keyword={props.searchQuery?.keyword}

@@ -474,25 +474,32 @@ export class SourceQualityService {
       );
     const probe = !includeIsolated ? due[0] : undefined;
     const skipped = scored.filter((item) => !includeIsolated && guarded(item) && item !== probe);
+    // 搜索优先级独立于展示评分。用平滑后的非空率和速度估计快速命中的机会。
+    const priority = (item: (typeof scored)[number]) => {
+      const search = item.quality.operations.find((op) => op.operation === "search");
+      const hits = (search?.nonemptyCount ?? 0) + 1;
+      const attempts = (search?.successCount ?? 0) + (search?.failureCount ?? 0) + 2;
+      const speed = 1 / (1 + (search?.successCount ? search.meanMs : 3000) / 1500);
+      return (
+        0.5 * item.quality.score +
+        ((50 * hits) / attempts) * speed +
+        Math.min(10, preferences[item.key] ?? 0)
+      );
+    };
     const queued = scored
       .filter((item) => !guarded(item))
-      .sort(
-        (a, b) =>
-          b.quality.score +
-          Math.min(10, preferences[b.key] ?? 0) -
-          a.quality.score -
-          Math.min(10, preferences[a.key] ?? 0),
-      );
-    // 每轮用不同的观察源占一个靠前槽位，长期全量搜索仍会执行其余候选。
+      .map((item) => ({ ...item, priority: priority(item) }))
+      .sort((a, b) => b.priority - a.priority);
+    // 探索从第二批开始，不抢占前三个候选。
     const exploring = queued.filter(
       (item) => item.quality.state === "observing" || item.quality.state === "degraded",
     );
     if (exploring.length) {
       const probe = exploring[Math.floor(this.now() / 60_000) % exploring.length];
       const index = queued.indexOf(probe);
-      if (index > 2) {
+      if (index > 3) {
         queued.splice(index, 1);
-        queued.splice(2, 0, probe);
+        queued.splice(3, 0, probe);
       }
     }
     const selected = [

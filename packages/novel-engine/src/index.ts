@@ -14,3 +14,4 @@ export {
   type RuntimeHost,
 } from "./script.js";
 export { loginSource, loginFields, type LoginField } from "./login.js";
+export { runSearchQueue } from "./searchQueue.js";

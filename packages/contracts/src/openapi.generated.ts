@@ -743,6 +743,46 @@ export const openApiDocument = {
         },
       },
     },
+    "/api/v1/search/stream": {
+      post: {
+        operationId: "streamComicSearch",
+        summary: "漫画聚合搜索，按行返回开始、逐源结果及结束事件",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["sourceKeys", "keyword"],
+                properties: {
+                  keyword: { type: "string", minLength: 1 },
+                  sourceKeys: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 2000,
+                    items: { type: "string", minLength: 1 },
+                  },
+                  includeIsolated: { type: "boolean", default: false },
+                  preferences: {
+                    type: "object",
+                    additionalProperties: { type: "number", minimum: 0, maximum: 10 },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "每行一个搜索事件，忽略空行",
+            content: {
+              "application/x-ndjson": { schema: { $ref: "#/components/schemas/ComicSearchEvent" } },
+            },
+          },
+          default: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/search": {
       get: {
         operationId: "aggregatedSearch",
@@ -2729,6 +2769,39 @@ export const openApiDocument = {
           next: { anyOf: [{ type: "string" }, { type: "null" }] },
         },
         required: ["comics"],
+      },
+      ComicSearchEvent: {
+        oneOf: [
+          {
+            type: "object",
+            required: ["type", "sources"],
+            properties: {
+              type: { type: "string", enum: ["start"] },
+              sources: {
+                type: "array",
+                items: { $ref: "#/components/schemas/AggregatedSearchItem" },
+              },
+            },
+          },
+          {
+            type: "object",
+            required: ["type", "source"],
+            properties: {
+              type: { type: "string", enum: ["source"] },
+              source: { $ref: "#/components/schemas/AggregatedSearchItem" },
+            },
+          },
+          {
+            type: "object",
+            required: ["type"],
+            properties: { type: { type: "string", enum: ["complete"] } },
+          },
+          {
+            type: "object",
+            required: ["type", "message"],
+            properties: { type: { type: "string", enum: ["error"] }, message: { type: "string" } },
+          },
+        ],
       },
       AggregatedSearchItem: {
         description:

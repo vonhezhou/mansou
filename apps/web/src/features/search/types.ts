@@ -7,6 +7,7 @@ export type SearchViewProps = {
   searching?: boolean;
   searchError?: string | null;
   searchCancelled?: boolean;
+  showingCached?: boolean;
   detailsBusy?: boolean;
   detailOperation?: string | null;
   detailSummary?: string | null;

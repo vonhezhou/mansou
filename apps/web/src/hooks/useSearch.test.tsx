@@ -1,4 +1,3 @@
-import { ApiError } from "../api/client.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -40,19 +39,6 @@ function Harness({
   return null;
 }
 beforeEach(async () => {
-  vi.spyOn(mansouApi, "searchPlan").mockImplementation(async (keys) => ({
-    sources: keys.map((sourceKey) => ({
-      sourceKey,
-      groupKey: sourceKey,
-      quality: {
-        score: 50,
-        state: "observing",
-        checkedAt: new Date().toISOString(),
-        operations: [],
-      },
-    })),
-    skipped: [],
-  }));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const stored = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -372,86 +358,126 @@ it("does not issue a blank search", async () => {
   expect(search).not.toHaveBeenCalled();
 });
 
-it("publishes aggregate results as each source finishes and isolates source failures", async () => {
-  const fast = deferred<Awaited<ReturnType<typeof mansouApi.search>>>();
-  const slow = deferred<Awaited<ReturnType<typeof mansouApi.search>>>();
-  vi.spyOn(mansouApi, "search").mockImplementation((key) =>
-    key === "fast" ? fast.promise : slow.promise,
+function comicStream() {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = vi.fn();
+  const fetcher = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+          },
+          cancel,
+        }),
+        { headers: { "content-type": "application/x-ndjson" } },
+      ),
   );
+  vi.stubGlobal("fetch", fetcher);
+  const send = (...events: unknown[]) =>
+    stream.enqueue(
+      new TextEncoder().encode(events.map((event) => JSON.stringify(event) + "\n").join("")),
+    );
+  return { send, cancel, fetcher, close: () => stream.close() };
+}
+const item = (sourceKey: string) => ({ sourceKey, sourceName: sourceKey });
+const start = { type: "start", sources: [item("fast"), item("slow")] };
+const hit = {
+  type: "source",
+  source: { ...item("fast"), result: { comics: [{ id: "fast", title: "快速结果" }] } },
+};
+const failed = { type: "source", source: { ...item("slow"), error: "源不可达" } };
+async function chooseSources(...keys: string[]) {
   await act(async () => {
     state.setSearchMode("aggregate");
     state.setKeyword("漫画");
-    state.toggleAggregateSource("fast");
-    state.toggleAggregateSource("slow");
+    for (const key of keys) state.toggleAggregateSource(key);
   });
-  let pending: Promise<void>;
+}
+
+it("单次请求逐源显示，隔离失败，重复搜索先展示缓存再用新结果替换", async () => {
+  const { send, fetcher, close } = comicStream();
+  await chooseSources("fast", "slow");
+  let pending!: Promise<void>;
   await act(async () => {
     pending = state.submitSearch();
   });
-  await act(async () => fast.resolve({ comics: [{ id: "fast-comic", title: "快速结果" }] }));
-  expect(state.aggregatedResults[0].result?.comics[0].id).toBe("fast-comic");
+  await act(async () => send(start, hit));
+  expect(state.aggregatedResults[0].result?.comics[0].id).toBe("fast");
   expect(state.aggregatePendingKeys).toEqual(["slow"]);
   expect(state.searching).toBe(true);
   await act(async () => {
-    slow.reject(new Error("源不可达"));
+    send(failed, { type: "complete" });
+    close();
     await pending;
   });
   expect(state.aggregatedResults[1].error).toBe("源不可达");
   expect(state.aggregatedResults[0].result?.comics).toHaveLength(1);
   expect(state.searching).toBe(false);
-});
-
-it("aborts aggregate requests, preserves completed results and ignores late responses", async () => {
-  const slow = deferred<Awaited<ReturnType<typeof mansouApi.search>>>();
-  let signal: AbortSignal | undefined;
-  vi.spyOn(mansouApi, "search").mockImplementation((key, _keyword, _cursor, requestSignal) => {
-    signal = requestSignal;
-    return key === "fast"
-      ? Promise.resolve({ comics: [{ id: "fast", title: "已完成" }] })
-      : slow.promise;
-  });
-  await act(async () => {
-    state.setSearchMode("aggregate");
-    state.setKeyword("漫画");
-    state.toggleAggregateSource("fast");
-    state.toggleAggregateSource("slow");
-  });
-  let pending: Promise<void>;
+  expect(fetcher).toHaveBeenCalledTimes(1);
   await act(async () => {
     pending = state.submitSearch();
   });
-  await act(async () => state.cancelSearch());
-  expect(signal?.aborted).toBe(true);
+  await act(async () => send(start));
+  expect(state.showingCached).toBe(true);
+  expect(state.aggregatedResults[0].result?.comics[0].id).toBe("fast");
+  expect(state.aggregatedResults[1].error).toBeUndefined();
+  await act(async () => {
+    send({ ...hit, source: { ...item("fast"), result: { comics: [] } } }, failed, {
+      type: "complete",
+    });
+    close();
+    await pending;
+  });
+  expect(state.showingCached).toBe(false);
+  expect(state.aggregatedResults[0].result?.comics).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("取消聚合搜索释放流、保留已完成结果并停止等待", async () => {
+  const { send, cancel, fetcher } = comicStream();
+  await chooseSources("fast", "slow");
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = state.submitSearch();
+  });
+  await act(async () => send(start, hit));
+  await act(async () => {
+    state.cancelSearch();
+    await pending;
+  });
+  expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(cancel).toHaveBeenCalledOnce();
   expect(state.searching).toBe(false);
   expect(state.aggregatePendingKeys).toEqual([]);
   expect(state.aggregatedResults[0].result?.comics[0].id).toBe("fast");
   expect(state.aggregatedResults[1].cancelled).toBe(true);
-  await act(async () => {
-    slow.resolve({ comics: [{ id: "late", title: "迟到结果" }] });
-    await pending;
-  });
-  expect(state.aggregatedResults[1].result).toBeUndefined();
+  expect(state.searchError).toBeNull();
 });
 
-it("limits aggregate concurrency and does not start queued sources after cancellation", async () => {
-  const response = deferred<Awaited<ReturnType<typeof mansouApi.search>>>();
-  const search = vi.spyOn(mansouApi, "search").mockReturnValue(response.promise);
-  await act(async () => {
-    state.setSearchMode("aggregate");
-    state.setKeyword("漫画");
-    for (const key of ["a", "b", "c", "d", "e"]) state.toggleAggregateSource(key);
-  });
-  let pending: Promise<void>;
+it.each(["断流", "重复", "提前完成"])("漫画流异常时保留结果且不写缓存 %s", async (scenario) => {
+  const { send, close } = comicStream();
+  await chooseSources("fast", "slow");
+  let pending!: Promise<void>;
   await act(async () => {
     pending = state.submitSearch();
   });
-  expect(search).toHaveBeenCalledTimes(3);
-  await act(async () => state.cancelSearch());
   await act(async () => {
-    response.resolve({ comics: [] });
+    send(start, hit);
+    if (scenario !== "断流") send(scenario === "重复" ? hit : { type: "complete" });
+    close();
     await pending;
   });
-  expect(search).toHaveBeenCalledTimes(3);
+  expect(state.searchError).toBeTruthy();
+  expect(state.aggregatedResults[0].result?.comics).toHaveLength(1);
+  await act(async () => {
+    pending = state.submitSearch();
+  });
+  expect(state.showingCached).toBe(false);
+  await act(async () => {
+    state.cancelSearch();
+    await pending;
+  });
 });
 
 it("stops chapter counting, preserves completed counts and does not request remaining chapters", async () => {
@@ -647,69 +673,82 @@ it("selects or inverts only searchable sources and persists the resulting select
   expect(state.aggregateSourceKeys).toEqual([]);
 });
 
-it("质量计划改变执行顺序并保留冷却跳过，人工重试选项传给服务端", async () => {
-  const quality = {
-    score: 90,
-    state: "preferred" as const,
-    checkedAt: new Date().toISOString(),
-    operations: [],
-  };
-  const plan = vi.mocked(mansouApi.searchPlan).mockResolvedValue({
-    sources: [
-      { sourceKey: "b", groupKey: "b", quality },
-      { sourceKey: "a", groupKey: "a", quality },
-    ],
-    skipped: [{ sourceKey: "cooling", cooldownUntil: new Date(Date.now() + 60000).toISOString() }],
+it("遵循服务端顺序，传递人工重试并保留冷却和探测冲突信息", async () => {
+  const { send, fetcher, close } = comicStream();
+  await chooseSources("a", "b", "cooling", "probe");
+  await act(async () => state.setIncludeIsolated(true));
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = state.submitSearch();
   });
-  const searched: string[] = [];
-  vi.spyOn(mansouApi, "search").mockImplementation(async (key) => {
-    searched.push(key);
-    return { comics: [] };
+  expect(fetcher.mock.calls[0][0]).toBe("/api/v1/search/stream");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({
+    sourceKeys: ["a", "b", "cooling", "probe"],
+    includeIsolated: true,
+    keyword: "漫画",
   });
   await act(async () => {
-    state.setSearchMode("aggregate");
-    state.toggleAggregateSource("a");
-    state.toggleAggregateSource("b");
-    state.toggleAggregateSource("cooling");
-    state.setKeyword("测试");
-    state.setIncludeIsolated(true);
+    send(
+      {
+        type: "start",
+        sources: [
+          item("b"),
+          item("a"),
+          { ...item("probe"), probe: true },
+          { ...item("cooling"), skipped: true },
+        ],
+      },
+      ...["a", "b"].map((key) => ({
+        type: "source",
+        source: { ...item(key), result: { comics: [] } },
+      })),
+      { type: "source", source: { ...item("probe"), probe: true, skipped: true, reason: "busy" } },
+      { type: "complete" },
+    );
+    close();
+    await pending;
   });
-  await act(async () => state.submitSearch());
-  expect(searched).toEqual(["b", "a"]);
-  expect(state.aggregatedResults.find((item) => item.sourceKey === "cooling")?.skipped).toBe(true);
+  expect(state.aggregatedResults).toMatchObject([
+    { sourceKey: "b" },
+    { sourceKey: "a" },
+    { sourceKey: "probe", probe: true, skipped: true, reason: "busy" },
+    { sourceKey: "cooling", skipped: true },
+  ]);
   expect(state.aggregatePendingKeys).toEqual([]);
-  expect(plan).toHaveBeenCalledWith(["a", "b", "cooling"], true, {}, expect.any(AbortSignal));
 });
 
-it("聚合执行传回服务端探测意图，占用冲突列入跳过而非失败", async () => {
-  const quality = {
-    score: 10,
-    state: "isolated" as const,
-    checkedAt: new Date().toISOString(),
-    operations: [],
-  };
-  vi.mocked(mansouApi.searchPlan).mockResolvedValue({
-    sources: [{ sourceKey: "probe", groupKey: "site", quality, intent: "probe" }],
-    skipped: [],
-  });
-  const search = vi
-    .spyOn(mansouApi, "search")
-    .mockRejectedValue(new ApiError(409, "SOURCE_PROBE_BUSY", "正在探测"));
-  await act(async () => {
-    state.setSearchMode("aggregate");
-    state.toggleAggregateSource("probe");
-    state.setKeyword("测试");
-  });
-  await act(async () => state.submitSearch());
-  expect(search).toHaveBeenCalledWith(
-    "probe",
-    "测试",
-    { page: 1 },
-    expect.any(AbortSignal),
-    "probe",
-  );
-  expect(state.aggregatedResults).toMatchObject([
-    { sourceKey: "probe", probe: true, skipped: true, reason: "busy" },
-  ]);
-  expect(state.aggregatedResults[0].error).toBeUndefined();
+it("单源搜索只复用一分钟内同一源配置的首屏，过期或配置刷新后重新等待", async () => {
+  let now = 1000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const search = vi.spyOn(mansouApi, "search");
+  await act(async () => state.setKeyword("书名"));
+  for (const [time, cached] of [
+    [1000, false],
+    [60999, true],
+    [120999, false],
+    [121000, false],
+  ] as const) {
+    now = time;
+    if (time === 121000)
+      await act(async () =>
+        root.render(
+          <Harness
+            sources={[{ key: "search-source", name: "更新后", version: "2", hasSearch: true }]}
+          />,
+        ),
+      );
+    const response = deferred<Awaited<ReturnType<typeof mansouApi.search>>>();
+    search.mockReturnValueOnce(response.promise);
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = state.submitSearch();
+    });
+    expect(state.showingCached).toBe(cached);
+    expect(state.results).toHaveLength(cached ? 1 : 0);
+    await act(async () => {
+      response.resolve({ comics: [{ id: String(time), title: "书名" }] });
+      await pending;
+    });
+    expect(state.results[0].id).toBe(String(time));
+  }
 });

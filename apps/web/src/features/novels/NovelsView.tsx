@@ -1,3 +1,4 @@
+import { SearchCache } from "../../lib/searchCache.js";
 import {
   addSearchHistory,
   readSearchHistory,
@@ -35,6 +36,8 @@ export function NovelsView({
   useEffect(() => saveSearchHistory(searchHistory, "novel"), [searchHistory]);
   const [keyword, setKeyword] = useState("");
   const [result, setResult] = useState<NovelSearch>();
+  const cache = useMemo(() => new SearchCache<NovelSearch>(), [state.sources, state.subscriptions]);
+  const [showingCached, setShowingCached] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string>();
   const searchController = useRef<AbortController | null>(null);
@@ -84,7 +87,12 @@ export function NovelsView({
       interestSession.current = Date.now();
       setSearching(true);
       setSearchError(undefined);
-      setResult(undefined);
+      const key = JSON.stringify([term.trim(), page, includeIsolated]);
+      const cached = cache.get(key);
+      const cachedIds = new Set(cached?.sources.map((row) => row.sourceId));
+      setShowingCached(Boolean(cached));
+      setResult(cached);
+      let latest: NovelSearch | undefined;
       try {
         await novelApi.search(
           term,
@@ -94,12 +102,43 @@ export function NovelsView({
               active.current &&
               searchController.current === controller &&
               !controller.signal.aborted
-            )
-              setResult(value);
+            ) {
+              latest = value;
+              // 新结果到达或缓存来源已被重新核实时，整体切回实时数据，避免跨批次合并。
+              if (
+                cached &&
+                !value.results.length &&
+                value.completedSources < value.totalSources &&
+                !value.skippedSources?.some((source) => cachedIds.has(source.sourceKey)) &&
+                !value.sources.some((source) => cachedIds.has(source.sourceId))
+              ) {
+                setResult({
+                  ...value,
+                  results: cached.results,
+                  sources: [...cached.sources, ...value.sources],
+                });
+              } else {
+                setShowingCached(false);
+                setResult(value);
+              }
+            }
           },
           controller.signal,
           includeIsolated,
         );
+        if (latest && !latest.cancelled && !controller.signal.aborted)
+          cache.set(
+            key,
+            latest.results.length
+              ? {
+                  ...latest,
+                  completedSources: 0,
+                  elapsedMs: 0,
+                  skippedSources: [],
+                  sources: latest.sources.filter((source) => source.books.length),
+                }
+              : undefined,
+          );
       } catch (error) {
         if (active.current && !controller.signal.aborted)
           setSearchError(error instanceof Error ? error.message : String(error));
@@ -107,7 +146,7 @@ export function NovelsView({
         if (active.current && searchController.current === controller) setSearching(false);
       }
     },
-    [closeCatalog, includeIsolated],
+    [cache, closeCatalog, includeIsolated],
   );
   const search = () => runSearch(1, keyword);
   useEffect(() => {
@@ -252,6 +291,11 @@ export function NovelsView({
           </p>
         )}
       </section>
+      {showingCached && (
+        <p className="muted" role="status">
+          {searching ? "已显示近期结果，正在刷新…" : "包含上次搜索的结果"}
+        </p>
+      )}
       <NovelSearchResults
         result={result}
         searching={searching}

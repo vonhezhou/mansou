@@ -1,11 +1,7 @@
-import {
-  recordSourceInterest,
-  rememberInterestDownload,
-  sourcePreferences,
-} from "../lib/sourceInterest.js";
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { recordSourceInterest, rememberInterestDownload } from "../lib/sourceInterest.js";
+import { startTransition, useCallback, useMemo, useEffect, useRef, useState } from "react";
 import type { Comic } from "@mansou/contracts";
-import { ApiError } from "../api/client.js";
+import { SearchCache } from "../lib/searchCache.js";
 import { mansouApi } from "../api/mansou.js";
 import type { AggregatedSearchItem, Details, Source } from "../types.js";
 
@@ -20,6 +16,7 @@ import {
 type RunWith = (setLoading: (value: boolean) => void, task: () => Promise<void>) => Promise<void>;
 
 type UseSearchOptions = {
+  active?: boolean;
   runWith: RunWith;
   sourceKey: string;
   sources?: Source[];
@@ -64,6 +61,11 @@ export function useSearch(options: UseSearchOptions) {
   const [previewImages, setPreviewImages] = useState<string[]>([]);
   const [episodePageCounts, setEpisodePageCounts] = useState<Record<string, number>>({});
   const [downloadCreateStatus, setDownloadCreateStatus] = useState<string | null>(null);
+  const cache = useMemo(
+    () => new SearchCache<AggregatedSearchItem[]>(),
+    [options.sources, options.active],
+  );
+  const [showingCached, setShowingCached] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchCancelled, setSearchCancelled] = useState(false);
@@ -202,7 +204,10 @@ export function useSearch(options: UseSearchOptions) {
       interestSession.current = Date.now();
       // 提交时即切换结果上下文，避免慢请求期间把旧结果误认为新结果。
       setSearchQuery(query);
-      setResults([]);
+      const cacheKey = JSON.stringify(query);
+      const cached = cache.get(cacheKey)?.[0]?.result;
+      setShowingCached(Boolean(cached));
+      setResults(cached?.comics ?? []);
       setAggregatedResults([]);
       setSearchPage(1);
       setSearchNext(null);
@@ -216,6 +221,13 @@ export function useSearch(options: UseSearchOptions) {
         "manual",
       );
       if (request !== searchRequest.current || signal.aborted) return;
+      cache.set(
+        cacheKey,
+        data.comics?.length
+          ? [{ sourceKey: query.sourceKey, sourceName: query.sourceKey, result: data }]
+          : undefined,
+      );
+      setShowingCached(false);
       if (data.comics?.length)
         recordSourceInterest("comic", query.sourceKey, "exposure", String(interestSession.current));
       startTransition(() => {
@@ -238,29 +250,13 @@ export function useSearch(options: UseSearchOptions) {
     rememberSearch(query.keyword);
     const keys = [...new Set(aggregateSourceKeys)];
     await runSearch(async (signal, request) => {
-      const plan = await mansouApi.searchPlan(
-        keys,
-        includeIsolated,
-        sourcePreferences("comic"),
-        signal,
-      );
-      if (signal.aborted || request !== searchRequest.current) return;
-      const scheduledKeys = plan.sources.map((source) => source.sourceKey);
+      const cacheKey = JSON.stringify([query.keyword, [...keys].sort(), includeIsolated]);
+      const cached = cache.get(cacheKey);
       interestSession.current = Date.now();
       setSearchQuery(query);
-      setAggregatedResults(
-        [...scheduledKeys, ...plan.skipped.map((source) => source.sourceKey)].map((sourceKey) => ({
-          probe: plan.sources.find((source) => source.sourceKey === sourceKey)?.intent === "probe",
-          reason: plan.skipped.find((source) => source.sourceKey === sourceKey)?.reason,
-          skipped: plan.skipped.some((source) => source.sourceKey === sourceKey),
-          cooldownUntil: plan.skipped.find((source) => source.sourceKey === sourceKey)
-            ?.cooldownUntil,
-          sourceKey,
-          sourceName:
-            options.sources?.find((source) => source.key === sourceKey)?.name ?? sourceKey,
-        })),
-      );
-      setAggregatePendingKeys(scheduledKeys);
+      setShowingCached(Boolean(cached));
+      setAggregatedResults(cached ?? []);
+      setAggregatePendingKeys([]);
       setResults([]);
       setSearchPage(1);
       setSearchNext(null);
@@ -268,57 +264,43 @@ export function useSearch(options: UseSearchOptions) {
       setHasSearched(true);
       setDetails(null);
       setPreviewImages([]);
-      const groups = new Map<string, string[]>();
-      for (const source of plan.sources) {
-        const group = groups.get(source.groupKey) ?? [];
-        group.push(source.sourceKey);
-        groups.set(source.groupKey, group);
-      }
-      const pending = [...groups.values()];
-      async function worker() {
-        while (pending.length && !signal.aborted) {
-          const firstNormal = pending.findIndex(
-            (group) =>
-              plan.sources.find((source) => source.sourceKey === group[0])?.intent !== "probe",
-          );
-          const group = pending.splice(Math.max(0, firstNormal), 1)[0];
-          const sourceKey = group.shift()!;
-          let patch: Partial<AggregatedSearchItem>;
-          try {
-            patch = {
-              result: await mansouApi.search(
-                sourceKey,
-                query.keyword,
-                { page: 1 },
-                signal,
-                plan.sources.find((source) => source.sourceKey === sourceKey)?.intent ?? "normal",
-              ),
+      // 网页对同名源附加订阅名称，服务端返回的是原始名称。
+      const names = new Map(options.sources?.map((source) => [source.key, source.name]));
+      let items: AggregatedSearchItem[] = [];
+      const pending = new Set<string>();
+      await mansouApi.streamComicSearch(query.keyword, keys, includeIsolated, signal, (event) => {
+        if (request !== searchRequest.current || signal.aborted) return;
+        if (event.type === "start") {
+          const previous = new Map(cached?.map((item) => [item.sourceKey, item.result]));
+          items = event.sources.map((item) => {
+            if (!item.skipped) pending.add(item.sourceKey);
+            return {
+              ...item,
+              sourceName: names.get(item.sourceKey) ?? item.sourceName,
+              result: item.skipped ? undefined : previous.get(item.sourceKey),
             };
-          } catch (error) {
-            if (signal.aborted) return;
-            patch =
-              error instanceof ApiError &&
-              ["SOURCE_ISOLATED", "SOURCE_PROBE_BUSY"].includes(error.code)
-                ? {
-                    skipped: true,
-                    reason: error.code === "SOURCE_PROBE_BUSY" ? "busy" : "isolated",
-                  }
-                : { error: error instanceof Error ? error.message : String(error) };
-          }
-          if (request !== searchRequest.current || signal.aborted) return;
-          if (patch.result?.comics?.length)
-            recordSourceInterest("comic", sourceKey, "exposure", String(interestSession.current));
-          startTransition(() =>
-            setAggregatedResults((current) =>
-              current.map((item) => (item.sourceKey === sourceKey ? { ...item, ...patch } : item)),
-            ),
+          });
+        } else {
+          const source = event.source;
+          pending.delete(source.sourceKey);
+          if (source.result?.comics.length)
+            recordSourceInterest(
+              "comic",
+              source.sourceKey,
+              "exposure",
+              String(interestSession.current),
+            );
+          items = items.map((item) =>
+            item.sourceKey === source.sourceKey ? { ...source, sourceName: item.sourceName } : item,
           );
-          setAggregatePendingKeys((current) => current.filter((key) => key !== sourceKey));
-          if (group.length) pending.push(group);
         }
-      }
-      // 保留浏览器连接给详情、图片和 SSE，避免大量慢源占满所有连接。
-      await Promise.all(Array.from({ length: Math.min(3, scheduledKeys.length) }, () => worker()));
+        setShowingCached(Boolean(cached?.some((item) => pending.has(item.sourceKey))));
+        setAggregatedResults(items);
+        setAggregatePendingKeys([...pending]);
+      });
+      if (request !== searchRequest.current || signal.aborted) return;
+      const hits = items.filter((item) => item.result?.comics.length);
+      cache.set(cacheKey, hits.length ? hits : undefined);
     });
   }
 
@@ -635,6 +617,7 @@ export function useSearch(options: UseSearchOptions) {
     searchBusy,
     searchError,
     searchCancelled,
+    showingCached,
     detailsBusy,
     detailOperation: previewingChapter
       ? `正在获取「${details?.chapters?.[previewEpisodeId ?? ""] ?? "当前章节"}」的图片列表…`

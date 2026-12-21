@@ -534,3 +534,29 @@ it("旧版退避记录升级后保持隔离，到期只允许探测", () => {
   });
   expect(quality.plan("comic", [{ key: "source" }]).sources[0].intent).toBe("probe");
 });
+
+it.each(["comic", "novel"] as const)(
+  "%s 快速命中源优先于长期空结果，轮换探索不挤占前三名",
+  (kind) => {
+    const keys = ["empty", "a", "b", "c", "new1", "new2"];
+    for (const key of keys) {
+      quality.register(kind, key, "v1");
+      if (key.startsWith("new")) continue;
+      for (let i = 0; i < (key === "empty" ? 30 : 1); i++)
+        quality.record(kind, key, "v1", {
+          operation: "search",
+          elapsedMs: key === "empty" ? 3000 : 300,
+          nonempty: key !== "empty",
+        });
+    }
+    for (let i = 0; i < 6; i++) {
+      const plan = quality.plan(
+        kind,
+        keys.map((key) => ({ key })),
+      );
+      expect(plan.sources.slice(0, 3).map((item) => item.sourceKey)).toEqual(["a", "b", "c"]);
+      expect(plan.sources).toHaveLength(keys.length);
+      now += 60000;
+    }
+  },
+);

@@ -1,3 +1,4 @@
+import { runSearchQueue } from "./searchQueue.js";
 import { buildRequest, fetchHtml } from "./request.js";
 import { SourceRules } from "./analyzer.js";
 import { withSourceScript, type SourceScript, type RuntimeOptions } from "./script.js";
@@ -89,6 +90,7 @@ export function parseSearchHtml(
 export interface SearchOptions extends RuntimeOptions {
   timeoutMs: number;
   concurrency: number;
+  maxConcurrency?: number;
   sourceGroup?: (source: RegisteredSource) => string;
   deferSource?: (source: RegisteredSource) => boolean;
   signal?: AbortSignal;
@@ -180,33 +182,27 @@ export async function searchAll(
     throw new Error("concurrency 必须为 1–16");
   const started = performance.now();
   const outcomes: SourceOutcome[] = new Array(sources.length);
-  const groups = new Map<string, number[]>();
-  sources.forEach((source, index) => {
-    const group = options.sourceGroup?.(source) ?? String(index);
-    const indexes = groups.get(group) ?? [];
-    indexes.push(index);
-    groups.set(group, indexes);
-  });
-  const pending = [...groups.values()];
+  if (
+    options.maxConcurrency !== undefined &&
+    (!Number.isInteger(options.maxConcurrency) ||
+      options.maxConcurrency < options.concurrency ||
+      options.maxConcurrency > 16)
+  )
+    throw new Error("maxConcurrency 必须介于 concurrency 和 16 之间");
   let completedSources = 0;
   await options.onProgress?.({ totalSources: sources.length, completedSources, elapsedMs: 0 });
-  const worker = async () => {
-    while (pending.length && !options.signal?.aborted) {
-      const firstNormal = pending.findIndex((group) => !options.deferSource?.(sources[group[0]]!));
-      const group = pending.splice(Math.max(0, firstNormal), 1)[0]!;
-      const index = group.shift()!;
-      outcomes[index] = await (options.runSource ?? searchOne)(sources[index]!, key, page, options);
-      completedSources++;
-      await options.onProgress?.({
-        totalSources: sources.length,
-        completedSources,
-        elapsedMs: Math.round(performance.now() - started),
-        source: outcomes[index],
-      });
-      if (group.length) pending.push(group);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(options.concurrency, sources.length) }, worker));
+  await runSearchQueue(sources, options, async (source, index) => {
+    const outcome = await (options.runSource ?? searchOne)(source, key, page, options);
+    outcomes[index] = outcome;
+    completedSources++;
+    await options.onProgress?.({
+      totalSources: sources.length,
+      completedSources,
+      elapsedMs: Math.round(performance.now() - started),
+      source: outcome,
+    });
+    return outcome.books.length > 0;
+  });
   const completed = outcomes.filter(Boolean);
   return {
     keyword: key,

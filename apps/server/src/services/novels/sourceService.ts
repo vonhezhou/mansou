@@ -410,6 +410,7 @@ export class NovelSourceService {
     return searchAll(sources, keyword, page, {
       timeoutMs: this.timeoutMs,
       concurrency: 3,
+      maxConcurrency: 4,
       deferSource: (source) =>
         plan?.sources.find((item) => item.sourceKey === source.id)?.intent === "probe",
       sourceGroup: (source) => {

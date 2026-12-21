@@ -71,6 +71,7 @@ function Workspace({
     activeTab === "sources" && !refreshing,
   );
   const searchState = useSearch({
+    active: activeTab === "search",
     runWith,
     sourceKey,
     sources: sourcesState.sources,
@@ -178,6 +179,7 @@ function Workspace({
           searching={searchState.searching}
           searchError={searchState.searchError}
           searchCancelled={searchState.searchCancelled}
+          showingCached={searchState.showingCached}
           detailsBusy={searchState.detailsBusy}
           detailOperation={searchState.detailOperation}
           detailSummary={searchState.detailSummary}

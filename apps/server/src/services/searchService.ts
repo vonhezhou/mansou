@@ -1,3 +1,6 @@
+import { runSearchQueue } from "@mansou/novel-engine";
+import type { components } from "@mansou/contracts";
+import { publicPluginErrorMessage } from "../routes/errors.js";
 import type { SourceRegistry } from "@mansou/core";
 import { AppError } from "../errors.js";
 import type { SourceQualityService, SearchIntent } from "./sourceQuality.js";
@@ -61,79 +64,74 @@ export class SearchService {
     };
   }
 
-  async aggregatedSearch(keyword: string, sourceKeys?: string[], signal?: AbortSignal) {
-    const all = this.sources.list();
+  async aggregatedSearch(
+    keyword: string,
+    sourceKeys?: string[],
+    signal?: AbortSignal,
+    stream?: {
+      includeIsolated: boolean;
+      preferences: Record<string, number>;
+      send: (event: components["schemas"]["ComicSearchEvent"]) => Promise<void>;
+    },
+  ) {
     const requested = sourceKeys?.length ? sourceKeys : undefined;
-    const plan = this.plan(requested);
-    const selected = plan.sources.map((source) => source.sourceKey);
-    type Item = {
-      sourceKey: string;
-      sourceName: string;
-      result?: Awaited<ReturnType<SearchService["search"]>>;
-      error?: string;
-      skipped?: boolean;
-      cooldownUntil?: string;
-      reason?: "isolated" | "recovering" | "busy";
-      probe?: boolean;
-    };
+    const plan = this.plan(requested, stream?.includeIsolated, stream?.preferences);
+    const names = new Map(this.sources.list().map((source) => [source.key, source.name]));
+    type Item = components["schemas"]["AggregatedSearchItem"];
+    const initial = plan.sources.map(({ sourceKey, intent }) => ({
+      sourceKey,
+      sourceName: names.get(sourceKey) ?? sourceKey,
+      probe: intent === "probe",
+    }));
     const results: Item[] = plan.skipped.map((source) => ({
       ...source,
       skipped: true,
-      sourceName: all.find((item) => item.key === source.sourceKey)?.name ?? source.sourceKey,
+      sourceName: names.get(source.sourceKey) ?? source.sourceKey,
     }));
-    const groups = new Map<string, string[]>();
-    for (const source of plan.sources) {
-      const group = groups.get(source.groupKey) ?? [];
-      group.push(source.sourceKey);
-      groups.set(source.groupKey, group);
-    }
-    const pending = [...groups.values()];
-    const worker = async () => {
-      while (pending.length && !signal?.aborted) {
-        const firstNormal = pending.findIndex(
-          (group) =>
-            plan.sources.find((source) => source.sourceKey === group[0])?.intent !== "probe",
-        );
-        const group = pending.splice(Math.max(0, firstNormal), 1)[0];
-        const sourceKey = group.shift()!;
-        const sourceName = all.find((source) => source.key === sourceKey)?.name ?? sourceKey;
+    await stream?.send({ type: "start", sources: [...initial, ...results] });
+    await runSearchQueue(
+      plan.sources,
+      {
+        concurrency: 3,
+        maxConcurrency: 5,
+        signal,
+        sourceGroup: (source) => source.groupKey,
+        deferSource: (source) => source.intent === "probe",
+      },
+      async ({ sourceKey, intent }, index) => {
+        const item: Item = { ...initial[index]! };
         try {
-          results.push({
-            sourceKey,
-            sourceName,
-            probe:
-              plan.sources.find((source) => source.sourceKey === sourceKey)?.intent === "probe",
-            result: await this.search(
-              sourceKey,
-              keyword,
-              undefined,
-              undefined,
-              signal,
-              plan.sources.find((source) => source.sourceKey === sourceKey)?.intent,
-            ),
-          });
+          item.result = await this.search(sourceKey, keyword, undefined, undefined, signal, intent);
         } catch (error) {
-          if (!signal?.aborted)
-            results.push({
-              sourceKey,
-              sourceName,
-              ...(error instanceof AppError &&
-              ["SOURCE_ISOLATED", "SOURCE_PROBE_BUSY"].includes(error.code)
-                ? {
-                    skipped: true,
-                    reason:
-                      error.code === "SOURCE_PROBE_BUSY"
-                        ? ("busy" as const)
-                        : ("isolated" as const),
-                  }
-                : { error: error instanceof Error ? error.message : String(error) }),
-            });
+          if (signal?.aborted) return false;
+          if (
+            error instanceof AppError &&
+            ["SOURCE_ISOLATED", "SOURCE_PROBE_BUSY"].includes(error.code)
+          ) {
+            item.skipped = true;
+            item.reason = error.code === "SOURCE_PROBE_BUSY" ? "busy" : "isolated";
+          } else {
+            const code = error instanceof Error && "code" in error ? String(error.code) : "";
+            item.error = stream
+              ? publicPluginErrorMessage(code)
+              : error instanceof Error
+                ? error.message
+                : String(error);
+          }
         }
-        if (group.length) pending.push(group);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(3, selected.length) }, worker));
-    const order = new Map([...new Set(requested ?? selected)].map((key, index) => [key, index]));
+        if (signal?.aborted) return false;
+        results.push(item);
+        await stream?.send({ type: "source", source: item });
+        return Boolean(item.result?.comics.length);
+      },
+    );
+    await stream?.send({ type: "complete" });
+    const order = new Map(
+      [...new Set(requested ?? initial.map((item) => item.sourceKey))].map((key, index) => [
+        key,
+        index,
+      ]),
+    );
     return results.sort((a, b) => (order.get(a.sourceKey) ?? 0) - (order.get(b.sourceKey) ?? 0));
   }
 }

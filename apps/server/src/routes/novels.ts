@@ -2,8 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { SourceError } from "@mansou/novel-engine";
 import type { Application } from "../application.js";
-import type { components } from "@mansou/contracts";
-import { once } from "node:events";
+import { searchStream } from "./searchStream.js";
 import { withCancellation } from "./cancellation.js";
 
 export async function registerNovelRoutes(
@@ -101,64 +100,33 @@ export async function registerNovelRoutes(
             preferences: z.record(z.number().finite().min(0).max(10)).default({}),
           })
           .parse(request.body);
-        return withCancellation(reply, async (signal) => {
-          let started = false;
-          let heartbeat: ReturnType<typeof setInterval> | undefined;
-          const send = async (event: components["schemas"]["NovelSearchEvent"]) => {
-            if (signal.aborted) return;
-            if (!started) {
-              started = true;
-              reply.hijack();
-              reply.raw.writeHead(200, {
-                "content-type": "application/x-ndjson; charset=utf-8",
-                "cache-control": "no-store",
-                "x-accel-buffering": "no",
-              });
-              heartbeat = setInterval(() => {
-                if (!signal.aborted && !reply.raw.writableNeedDrain) reply.raw.write("\n");
-              }, 15000);
-            }
-            // 慢客户端暂停后续调度，避免把全部搜索结果堆积在响应缓冲区。
-            if (!reply.raw.write(`${JSON.stringify(event)}\n`))
-              await once(reply.raw, "drain", { signal });
-          };
-          try {
-            const result = await context.novelSources.search(
-              body.keyword,
-              body.page,
-              body.sourceIds,
-              signal,
-              (progress) =>
-                send(
-                  progress.source
-                    ? { type: "source", source: progress.source, elapsedMs: progress.elapsedMs }
-                    : {
-                        type: "start",
-                        keyword: body.keyword,
-                        page: body.page,
-                        totalSources: progress.totalSources,
-                        candidateSources: progress.candidateSources,
-                        skippedSources: progress.skippedSources,
-                      },
-                ),
-              body.includeIsolated,
-              body.preferences,
-            );
-            await send({
-              type: "complete",
-              cancelled: result.cancelled,
-              elapsedMs: result.elapsedMs,
-            });
-          } catch (error) {
-            if (!started) throw error;
-            if (!signal.aborted) {
-              request.log.error({ err: error }, "Novel search stream failed");
-              await send({ type: "error", message: "搜索中断，请重试；已返回结果仍可查看" });
-            }
-          } finally {
-            clearInterval(heartbeat);
-            if (started) reply.raw.end();
-          }
+        return searchStream(reply, async (signal, send) => {
+          const result = await context.novelSources.search(
+            body.keyword,
+            body.page,
+            body.sourceIds,
+            signal,
+            (progress) =>
+              send(
+                progress.source
+                  ? { type: "source", source: progress.source, elapsedMs: progress.elapsedMs }
+                  : {
+                      type: "start",
+                      keyword: body.keyword,
+                      page: body.page,
+                      totalSources: progress.totalSources,
+                      candidateSources: progress.candidateSources,
+                      skippedSources: progress.skippedSources,
+                    },
+              ),
+            body.includeIsolated,
+            body.preferences,
+          );
+          await send({
+            type: "complete",
+            cancelled: result.cancelled,
+            elapsedMs: result.elapsedMs,
+          });
         });
       });
       api.post("/catalog", async (request, reply) => {

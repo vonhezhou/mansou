@@ -475,6 +475,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/search/stream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 漫画聚合搜索，按行返回开始、逐源结果及结束事件 */
+    post: operations["streamComicSearch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/search": {
     parameters: {
       query?: never;
@@ -1785,6 +1802,26 @@ export interface components {
       maxPage?: number;
       next?: string | null;
     };
+    ComicSearchEvent:
+      | {
+          /** @enum {string} */
+          type: "start";
+          sources: components["schemas"]["AggregatedSearchItem"][];
+        }
+      | {
+          /** @enum {string} */
+          type: "source";
+          source: components["schemas"]["AggregatedSearchItem"];
+        }
+      | {
+          /** @enum {string} */
+          type: "complete";
+        }
+      | {
+          /** @enum {string} */
+          type: "error";
+          message: string;
+        };
     /** @description 每个源的首批结果、失败或冷却跳过记录。存在失败不等于整体请求失败；继续翻页使用单源搜索接口。 */
     AggregatedSearchItem: {
       skipped?: boolean;
@@ -3180,6 +3217,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SearchPlan"];
+        };
+      };
+      default: components["responses"]["Error"];
+    };
+  };
+  streamComicSearch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          keyword: string;
+          sourceKeys: string[];
+          /** @default false */
+          includeIsolated?: boolean;
+          preferences?: {
+            [key: string]: number;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description 每行一个搜索事件，忽略空行 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/x-ndjson": components["schemas"]["ComicSearchEvent"];
         };
       };
       default: components["responses"]["Error"];
